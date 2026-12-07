@@ -1,0 +1,10 @@
+# Store these exactly as tested (no line-ending conversion)
+*.dll binary
+*.pchtxt -text
+*.txt -text
+*.ini -text
+*.html -text
+*.c -text
+*.inc -text
+*.py -text
+*.bat -text

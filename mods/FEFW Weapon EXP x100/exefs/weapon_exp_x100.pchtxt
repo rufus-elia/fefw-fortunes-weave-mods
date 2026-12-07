@@ -1,0 +1,13 @@
+@nsobid-DB93B0125F4850601D61C3EDDE012F8EB2ECFE77
+
+// FEFW Weapon EXP x100: every weapon / skill rank EXP gain x100 (Sword ... Command; the game's caps still apply)
+// Fire Emblem: Fortune's Weave, update 131072 (Obelisk Chamber / fefw-recomp exefs patch)
+
+@flag offset_shift 0x100
+
+@enabled
+// EXP sequence, right after it copies the EXP record: go to the block below.
+007FF60C BD174914
+// Block (code cave): the 13 track amounts x100 when positive, at most 1,000,000; the original instruction; back.
+01A45500 0C0080D2290B0C8B2A1540B95F010071ED0000548B0C80524A7D2B9B0B4888D2EB01A0F25F010BEB4AD18B9A2A1500B98C0500919F3500F163FEFF5408C8473934E8B617
+@disabled

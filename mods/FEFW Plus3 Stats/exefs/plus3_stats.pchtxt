@@ -1,0 +1,15 @@
+@nsobid-DB93B0125F4850601D61C3EDDE012F8EB2ECFE77
+
+// +3 to every stat on every level up
+// Fire Emblem: Fortune's Weave, update 131072 (Obelisk Chamber / fefw-recomp exefs patch)
+
+@flag offset_shift 0x100
+
+@enabled
+// Level up: always use the random roll (0x8ce620), also with fixed growth on. With +3 to every stat both give the same result.
+006E26D0 10000014
+// Random roll: also roll stats whose growth rate is 0% (normally skipped).
+008CE800 1F2003D5
+// Random roll: every stat gains 3. Each point still passes the cap check, so nothing goes past its limit (99).
+008CEB14 68008052
+@disabled

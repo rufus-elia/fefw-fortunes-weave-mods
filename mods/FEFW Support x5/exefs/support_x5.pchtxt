@@ -1,0 +1,13 @@
+@nsobid-DB93B0125F4850601D61C3EDDE012F8EB2ECFE77
+
+// FEFW Support x5: every support point gain x5 (losses unchanged; support level caps still apply)
+// Fire Emblem: Fortune's Weave, update 131072 (Obelisk Chamber / fefw-recomp exefs patch)
+
+@flag offset_shift 0x100
+
+@enabled
+// Support points added to a pair (0x8ec500): go to the block below for the amount.
+008EC538 72644514
+// Block (code cave): amount x5 when positive, at most 1,000,000; back.
+01A45700 F403012A9F020071ED000054AA008052947E2A9B0A4888D2EA01A0F29F020AEB94D28A9A869BBA17
+@disabled

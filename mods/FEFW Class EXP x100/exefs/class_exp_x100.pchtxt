@@ -1,0 +1,13 @@
+@nsobid-DB93B0125F4850601D61C3EDDE012F8EB2ECFE77
+
+// FEFW Class EXP x100: every class EXP gain x100 (the game's cap per class still applies)
+// Fire Emblem: Fortune's Weave, update 131072 (Obelisk Chamber / fefw-recomp exefs patch)
+
+@flag offset_shift 0x100
+
+@enabled
+// EXP sequence, right after it copies the EXP record: go to the block below.
+007FF610 FC174914
+// Block (code cave): the class EXP amount x100 when positive, at most 1,000,000; the original instruction; back.
+01A45600 2A0F40B95F010071ED0000548B0C80524A7D2B9B0B4888D2EB01A0F25F010BEB4AD18B9A2A0F00B9C80201B9FAE7B617
+@disabled

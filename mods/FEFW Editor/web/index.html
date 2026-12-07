@@ -1,0 +1,1014 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FEFW Editor</title>
+<style>
+/* Layout: a header with the connection and the last result, tabs, then each tab's own working area (list + detail on Units). */
+:root {
+  --bg: #f4f5f2; --panel: #ffffff; --sunk: #eceee9; --line: #d9dcd3; --fg: #1e2420; --muted: #66706a;
+  --accent: #1f6f63; --accent-fg: #ffffff; --accent-soft: #d8ebe6; --gold: #a37414; --warn: #b5482a; --warn-soft: #f6e0d8;
+  --ok: #2f7d3b; --bar: #c9d8d3;
+  --font: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141917; --panel: #1c2320; --sunk: #232b28; --line: #33403b; --fg: #e3e8e4; --muted: #93a19a;
+    --accent: #4fb3a2; --accent-fg: #0c1412; --accent-soft: #1f3a35; --gold: #e0b252; --warn: #f08a6a; --warn-soft: #3a2420;
+    --ok: #74c47f; --bar: #2c4a43; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141917; --panel: #1c2320; --sunk: #232b28; --line: #33403b; --fg: #e3e8e4; --muted: #93a19a;
+  --accent: #4fb3a2; --accent-fg: #0c1412; --accent-soft: #1f3a35; --gold: #e0b252; --warn: #f08a6a; --warn-soft: #3a2420;
+  --ok: #74c47f; --bar: #2c4a43; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 var(--font); }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 16px max(16px, env(safe-area-inset-left, 0px)) 80px max(16px, env(safe-area-inset-right, 0px)); }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 12px; }
+header h1 { font-size: 18px; margin: 0; letter-spacing: .02em; }
+.conn { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.conn.on .dot { background: var(--ok); }
+.conn.off .dot { background: var(--warn); }
+.status { flex: 1 1 300px; min-width: 0; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.status.fresh { color: var(--ok); }
+nav.tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+nav.tabs button { background: none; border: 0; border-bottom: 3px solid transparent; padding: 8px 14px; font: inherit; font-weight: 600; color: var(--muted); cursor: pointer; border-radius: 0; }
+nav.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+nav.tabs button:hover { color: var(--fg); }
+nav.tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tab[hidden] { display: none !important; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+.stack { display: flex; flex-direction: column; gap: 14px; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+h2 { font-size: 15px; margin: 0 0 10px; }
+h3 { font-size: 12px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.num { font-variant-numeric: tabular-nums; }
+button.b, .b { font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--line); background: var(--sunk); color: var(--fg); cursor: pointer; white-space: nowrap; }
+button.b:hover:not(:disabled) { border-color: var(--accent); }
+button.b:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.b:disabled { opacity: .45; cursor: default; }
+button.b.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+button.b.danger { color: var(--warn); }
+button.b.danger.solid { background: var(--warn); border-color: var(--warn); color: var(--accent-fg); }
+button.b.tiny { padding: 2px 8px; font-size: 12px; }
+input[type=number], input[type=text], input[type=search], select { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--fg); min-width: 0; }
+input[type=number] { width: 90px; }
+label.f { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.notice { padding: 10px 12px; border-radius: 6px; background: var(--sunk); color: var(--muted); }
+.confirm { border: 1px solid var(--warn); background: var(--warn-soft); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.confirm[hidden] { display: none; }
+
+/* Units */
+.units { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 760px) { .units { grid-template-columns: minmax(0, 1fr); } }
+.ulist { display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 220px); overflow: auto; }
+@media (max-width: 760px) { .ulist { max-height: 300px; } }
+.ulist .grp { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 8px 2px; }
+.ulist button { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; cursor: pointer; }
+.ulist button:hover { background: var(--sunk); }
+.ulist button[aria-current="true"] { background: var(--accent-soft); }
+.ulist .lv { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ulist .job { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
+.uhead .name { font-size: 20px; font-weight: 700; }
+.meter { height: 8px; background: var(--sunk); border-radius: 4px; overflow: hidden; flex: 1 1 160px; min-width: 120px; }
+.meter > i { display: block; height: 100%; background: var(--accent); }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; align-items: center; }
+.amounts { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+tr:last-child td { border-bottom: 0; }
+td.acts { white-space: nowrap; text-align: right; }
+td.acts .b { margin-left: 4px; }
+details.ranks summary { cursor: pointer; display: flex; align-items: baseline; gap: 10px; list-style: none; }
+details.ranks summary::-webkit-details-marker { display: none; }
+details.ranks summary::before { content: "▸"; color: var(--muted); display: inline-block; width: 10px; }
+details.ranks[open] summary::before { content: "▾"; }
+@media (max-width: 520px) { td.acts { white-space: normal; } td.acts .b { margin: 2px 0 2px 4px; } table.sup .meter { display: none !important; } }
+table.sup .held { display: block; font-size: 11px; color: var(--muted); }
+details.ranks summary .h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+details.ranks summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.eq { font-size: 11px; color: var(--accent); font-weight: 600; margin-left: 6px; }
+.picker { display: flex; flex-direction: column; gap: 6px; }
+.results { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
+.results button { display: flex; width: 100%; justify-content: space-between; gap: 10px; text-align: left; padding: 5px 9px; border: 0; border-bottom: 1px solid var(--line); background: var(--panel); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
+.results button:last-child { border-bottom: 0; }
+.results button:hover { background: var(--sunk); }
+.results button[aria-selected="true"] { background: var(--accent-soft); }
+.results .t { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.chosen { font-weight: 600; }
+.chosen.none { font-weight: 400; color: var(--muted); }
+
+/* Inventory */
+.inv { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .inv { grid-template-columns: minmax(0, 1fr); } }
+
+/* Free time, Gold */
+.big { font-size: 30px; font-weight: 700; letter-spacing: .01em; }
+.big.warn { color: var(--warn); }
+.gold { color: var(--gold); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+
+.overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); padding: 16px; z-index: 5; }
+.overlay[hidden] { display: none; }
+.overlay .confirm { background: var(--panel); max-width: 460px; width: 100%; box-shadow: 0 8px 30px rgba(0,0,0,.25); padding: 16px; }
+.overlay .msg { font-weight: 600; }
+.overlay .detail { color: var(--muted); font-size: 13px; }
+@media (prefers-reduced-motion: no-preference) { .meter > i { transition: width .25s ease; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>FEFW Editor</h1>
+    <span class="conn" id="conn"><span class="dot"></span><span id="connText">Connecting…</span></span>
+    <span class="status" id="status" title=""></span>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Editor sections">
+    <button role="tab" id="t-units" aria-controls="p-units" aria-selected="true" data-tab="units">Units</button>
+    <button role="tab" id="t-inventory" aria-controls="p-inventory" aria-selected="false" data-tab="inventory">Inventory</button>
+    <button role="tab" id="t-time" aria-controls="p-time" aria-selected="false" data-tab="time">Free time</button>
+    <button role="tab" id="t-gold" aria-controls="p-gold" aria-selected="false" data-tab="gold">Gold</button>
+  </nav>
+
+  <!-- Units -->
+  <section class="tab" id="p-units" role="tabpanel" aria-labelledby="t-units">
+    <div id="unitsEmpty" class="notice" hidden>No units loaded yet. Load a save in the game.</div>
+    <div class="units" id="unitsMain">
+      <div class="panel stack">
+        <input type="search" id="unitFilter" placeholder="Find a unit" aria-label="Find a unit">
+        <div class="ulist" id="ulist" aria-label="Units"></div>
+        <div>
+          <h3>Everyone in the army</h3>
+          <div class="row">
+            <button class="b" data-all="levels">Everyone +N levels</button>
+            <button class="b" data-all="class">Max class EXP</button>
+            <button class="b" data-all="ranks1">All ranks +1</button>
+            <button class="b" data-all="ranksmax">All ranks max</button>
+            <button class="b" data-all="sup1" hidden>All supports +1 level</button>
+            <button class="b" data-all="suptop" hidden>All supports to the top level</button>
+          </div>
+          <p class="muted small" style="margin:6px 0 0">The number of levels is the Levels amount. Each asks first.</p>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="panel">
+          <h3>Amounts for the buttons</h3>
+          <div class="amounts">
+            <label class="f">Levels <input type="number" id="amtLevels" min="1" max="98" value="1"></label>
+            <label class="f">Unit EXP <input type="number" id="amtExp" min="1" max="999" value="100"></label>
+            <label class="f">Class EXP <input type="number" id="amtCexp" min="1" max="1023" value="100"></label>
+            <label class="f">Rank EXP <input type="number" id="amtTrack" min="1" max="999" value="100"></label>
+            <label class="f">Support points <input type="number" id="amtSup" min="1" max="3200" value="100"></label>
+          </div>
+        </div>
+        <div class="panel" id="udetail"><span class="muted">Choose a unit on the left.</span></div>
+        <div class="panel" id="ugive">
+          <h3>Give an item to <span id="giveTo">this unit</span></h3>
+          <div class="picker" id="givePicker"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Inventory -->
+  <section class="tab" id="p-inventory" role="tabpanel" aria-labelledby="t-inventory" hidden>
+    <div id="invOff" class="notice" hidden></div>
+    <div class="inv" id="invMain">
+      <div class="panel stack">
+        <h2>Find an item</h2>
+        <div class="picker" id="invPicker"></div>
+        <div class="stack" id="invActions">
+          <div class="row">
+            <label class="f">Count <input type="number" id="invCount" min="1" max="999" value="1"></label>
+            <button class="b primary" id="invAdd" disabled>Add to the convoy</button>
+          </div>
+          <div class="row">
+            <label class="f">Give to
+              <select id="invUnit" aria-label="Unit to give it to"></select>
+            </label>
+            <button class="b" id="invGive" disabled>Give</button>
+          </div>
+          <div>
+            <h3>A whole category</h3>
+            <div class="row">
+              <button class="b" id="invAll" disabled>Add every item of the category…</button>
+            </div>
+            <p class="muted small" style="margin:6px 0 0" id="invAllHint">Pick a category above (not All). Count is how many of each.</p>
+          </div>
+        </div>
+      </div>
+      <div class="panel stack">
+        <div class="row" style="justify-content:space-between">
+          <h2 style="margin:0">Convoy</h2>
+          <span class="muted small num" id="convoySpace"></span>
+        </div>
+        <input type="search" id="convoyFilter" placeholder="Filter the convoy" aria-label="Filter the convoy">
+        <div class="tablewrap" id="convoyTable"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Free time -->
+  <section class="tab" id="p-time" role="tabpanel" aria-labelledby="t-time" hidden>
+    <div id="timeOff" class="notice" hidden></div>
+    <div class="stack" id="timeMain">
+      <div class="cards">
+        <div class="panel"><h3>Now</h3><div class="big num" id="tNow">–</div><div class="muted" id="tNowSub"></div></div>
+        <div class="panel"><h3>Free time ends</h3><div class="big num" id="tEnd">–</div><div class="muted" id="tEndSub"></div></div>
+        <div class="panel"><h3>Time left</h3><div class="big num" id="tLeft">–</div><div class="muted" id="tLeftSub"></div></div>
+      </div>
+      <div class="panel stack">
+        <h2>Turn the clock back</h2>
+        <div class="row">
+          <button class="b" data-rewind="60">Rewind 1 hour</button>
+          <button class="b" data-rewind="360" title="One time of day (night, morning, afternoon, evening)">Rewind 6 hours</button>
+          <button class="b" data-rewind="1440">Rewind 1 day</button>
+        </div>
+        <div class="muted" id="tFloor"></div>
+        <label class="f"><input type="checkbox" id="tPast"> Allow rewinding past that</label>
+        <p class="muted small" style="margin:0">The limit is the earliest time the editor has seen in this free time, so the clock stays inside it. Tick the box to go further back (for a save loaded late in its free time). The deadline stays the same, and things that happen once a day can come round again.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Gold -->
+  <section class="tab" id="p-gold" role="tabpanel" aria-labelledby="t-gold" hidden>
+    <div class="panel stack" style="max-width:640px">
+      <div><h3>Gold</h3><div class="big gold num" id="goldNow">–</div></div>
+      <div class="row">
+        <button class="b" data-gold="1000">+1,000</button>
+        <button class="b" data-gold="10000">+10,000</button>
+        <button class="b" data-gold="100000">+100,000</button>
+        <button class="b" data-gold="1000000">+1,000,000</button>
+        <button class="b" id="goldMax">Max</button>
+      </div>
+      <div class="row">
+        <button class="b" data-gold="-10000">−10,000</button>
+        <button class="b" data-gold="-100000">−100,000</button>
+      </div>
+      <div class="row">
+        <label class="f">Exact amount <input type="number" id="goldSet" min="0" max="9999999" value="100000" style="width:130px"></label>
+        <button class="b primary" id="goldSetBtn">Set gold</button>
+      </div>
+      <p class="muted small" style="margin:0">The game's limit is 0 to 9,999,999.</p>
+    </div>
+  </section>
+</div>
+
+<div class="overlay" id="ask" hidden>
+  <div class="confirm" role="alertdialog" aria-modal="true" aria-labelledby="askMsg" aria-describedby="askDetail">
+    <div class="msg" id="askMsg"></div>
+    <div class="detail" id="askDetail"></div>
+    <div class="row">
+      <button class="b danger solid" id="askYes">Yes</button>
+      <button class="b" id="askNo">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => Number(n).toLocaleString("en-US");
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const KINDS = ["sword","lance","axe","bow","brawl","black magic","white magic","natural"];
+
+let S = null;            // the last state
+let ITEMS = null;        // {n, cats, items: [[idx, name, kind, use, dur, stack, cat]]}
+let byIdx = new Map();   // item index -> row
+let SKILLS = null;       // {n, skills: [[idx, name, kind]]} (2.1)
+let skillBy = new Map(); // skill index -> row
+const TIERS = ["", "Beginner", "Intermediate", "Advanced", "Master", "Divine"];
+let lastSeq = -1;
+let selUnit = null;      // unit id
+let tab = "units";
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("data-")) e.setAttribute(k, v);
+    else if (k === "disabled") e.disabled = !!v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+function store(k, v) { try { localStorage.setItem("fefw." + k, v); } catch (e) {} }
+function load(k, d) { try { const v = localStorage.getItem("fefw." + k); return v === null ? d : v; } catch (e) { return d; } }
+function clampInput(input) {
+  let v = parseInt(input.value, 10);
+  const lo = parseInt(input.min, 10), hi = parseInt(input.max, 10);
+  if (isNaN(v)) v = lo;
+  v = Math.max(lo, Math.min(hi, v));
+  input.value = v;
+  return v;
+}
+
+/* ---- talking to the editor ---- */
+async function cmd(op, args) {
+  try {
+    const r = await fetch("/api/cmd", { method: "POST", headers: { "X-FEFW": "1", "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({ op }, args || {})) });
+    const j = await r.json();
+    if (!j.ok) showStatus("Not sent: " + j.error, false);
+  } catch (e) { showStatus("Not sent: the game is not answering", false); }
+  setTimeout(poll, 120);
+  setTimeout(poll, 450);
+}
+/* several commands, one after another (the game runs a few dozen per frame at most) */
+async function cmdSeq(list) {
+  let sent = 0;
+  for (const [op, args] of list) {
+    try {
+      const r = await fetch("/api/cmd", { method: "POST", headers: { "X-FEFW": "1", "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({ op }, args)) });
+      const j = await r.json();
+      if (!j.ok) { showStatus("Stopped: " + j.error, false); break; }
+      sent++;
+    } catch (e) { showStatus("Stopped: the game is not answering", false); break; }
+  }
+  setTimeout(poll, 150);
+  setTimeout(poll, 600);
+  return sent;
+}
+let polling = false;
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    const s = await r.json();
+    setConn(true);
+    if (s.items_n && (!ITEMS || ITEMS.n !== s.items_n)) await loadItems();
+    if (s.skills_n && (!SKILLS || SKILLS.n !== s.skills_n)) await loadSkills();
+    S = s;
+    render();
+  } catch (e) { setConn(false); }
+  polling = false;
+}
+async function loadItems() {
+  try {
+    const r = await fetch("/api/items", { cache: "no-store" });
+    ITEMS = await r.json();
+    byIdx = new Map(ITEMS.items.map((it) => [it[0], it]));
+    buildCatSelects();
+    pickers.forEach((p) => p.refresh());
+  } catch (e) {}
+}
+async function loadSkills() {
+  try {
+    const r = await fetch("/api/skills", { cache: "no-store" });
+    SKILLS = await r.json();
+    skillBy = new Map(SKILLS.skills.map((sk) => [sk[0], sk]));
+  } catch (e) {}
+}
+function setConn(on) {
+  $("conn").className = "conn " + (on ? "on" : "off");
+  $("connText").textContent = on ? "Connected to the game" : "The game is not answering";
+}
+function showStatus(text, fresh) {
+  const st = $("status");
+  st.textContent = text;
+  st.title = text;
+  st.classList.toggle("fresh", !!fresh);
+  if (fresh) { clearTimeout(showStatus.t); showStatus.t = setTimeout(() => st.classList.remove("fresh"), 4000); }
+}
+
+/* ---- helpers on game data ---- */
+function itemKind(it) {
+  const k = it[2], u = it[3];
+  if (k <= 7) return KINDS[k];
+  if (k === 13) return "equipment";
+  if (k === 14) return u === 19 ? "gift" : "item";
+  return "other";
+}
+function itemName(idx) { const it = byIdx.get(idx); return it ? it[1] : "item #" + idx; }
+function usesText(idx, used, mult) {
+  const it = byIdx.get(idx);
+  if (!it || !it[4]) return "";
+  const max = it[4] * (mult || 1);
+  return Math.max(0, max - used) + "/" + max;
+}
+function unitById(id) { return S && S.units.find((u) => u.id === id); }
+function skillName(i) { const sk = skillBy.get(i); return sk ? sk[1] : "skill #" + i; }
+function skillKind(i) { const sk = skillBy.get(i); return sk ? sk[2] : -1; }
+function fmtDate(d) { return d[2] + " " + MONTHS[(d[1] >= 1 && d[1] <= 12) ? d[1] - 1 : 0] + " " + d[0]; }
+function fmtClock(d) { return String(d[3]).padStart(2, "0") + ":" + String(d[4]).padStart(2, "0"); }
+function timeOfDay(h) { return h < 6 ? "night" : h < 12 ? "morning" : h < 18 ? "afternoon" : "evening"; }
+function fmtSpan(s) {
+  const m = Math.floor(s / 60), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24, mi = m % 60;
+  return (d ? d + (d === 1 ? " day " : " days ") : "") + h + " h " + String(mi).padStart(2, "0") + " min";
+}
+
+/* ---- confirmation ---- */
+let askFn = null;
+function ask(msg, detail, yesText, fn) {
+  $("askMsg").textContent = msg;
+  $("askDetail").textContent = detail || "";
+  $("askYes").textContent = yesText || "Yes";
+  askFn = fn;
+  $("ask").hidden = false;
+  $("askNo").focus();
+}
+$("askYes").onclick = () => { $("ask").hidden = true; const f = askFn; askFn = null; if (f) f(); };
+$("askNo").onclick = () => { $("ask").hidden = true; askFn = null; };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("ask").hidden) $("askNo").click(); });
+
+/* ---- tabs ---- */
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll("nav.tabs button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === t ? "true" : "false"));
+  document.querySelectorAll("section.tab").forEach((s) => (s.hidden = s.id !== "p-" + t));
+  store("tab", t);
+  if (location.hash !== "#" + t) history.replaceState(null, "", "#" + t);
+  render();
+}
+document.querySelectorAll("nav.tabs button").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+
+/* ---- an item picker: search box, category, results ---- */
+const pickers = [];
+function makePicker(root, key, onPick) {
+  const q = el("input", { type: "search", placeholder: "Search items by name", "aria-label": "Search items" });
+  const cat = el("select", { "aria-label": "Category" });
+  const res = el("div", { class: "results", role: "listbox", "aria-label": "Matching items" });
+  const more = el("div", { class: "muted small" });
+  const chosen = el("div", { class: "chosen none", text: "Nothing chosen" });
+  root.append(el("div", { class: "row" }, q, cat), res, more, chosen);
+  const p = { q, cat, res, more, chosen, sel: 0, key };
+  p.catVal = () => (cat.value === "" ? -1 : parseInt(cat.value, 10));
+  p.refresh = () => {
+    res.textContent = "";
+    if (!ITEMS) { more.textContent = "Load a save in the game first."; return; }
+    const words = q.value.toLowerCase().split(/\s+/).filter(Boolean), c = p.catVal();
+    let n = 0, shown = 0;
+    for (const it of ITEMS.items) {
+      if (it[6] < 0 || (c >= 0 && it[6] !== c)) continue;
+      const nm = it[1].toLowerCase();
+      if (!words.every((w) => nm.includes(w))) continue;
+      n++;
+      if (shown >= 80) continue;
+      shown++;
+      const b = el("button", { type: "button", role: "option", "aria-selected": it[0] === p.sel ? "true" : "false", "data-idx": it[0] },
+        el("span", { text: it[1] }), el("span", { class: "t", text: itemKind(it) + (it[4] ? ", " + it[4] + " uses" : "") + (it[5] ? ", stacks" : "") }));
+      b.onclick = () => { p.sel = it[0]; p.refresh(); onPick(); };
+      res.append(b);
+    }
+    if (!words.length && c < 0) { res.textContent = ""; more.textContent = "Type part of a name, or pick a category to list it."; }
+    else more.textContent = n === 0 ? "No item matches." : n > shown ? (n - shown) + " more: type more letters or pick a category." : n + (n === 1 ? " item" : " items");
+    res.hidden = !res.childElementCount;
+    if (p.sel && byIdx.has(p.sel)) {
+      const it = byIdx.get(p.sel);
+      chosen.className = "chosen";
+      chosen.textContent = "Chosen: " + it[1] + " (" + itemKind(it) + (it[4] ? ", " + it[4] + " uses" : "") + ")";
+    } else { chosen.className = "chosen none"; chosen.textContent = "Nothing chosen"; }
+  };
+  q.addEventListener("input", p.refresh);
+  cat.addEventListener("change", () => { store(key + ".cat", cat.value); p.refresh(); onPick(); });
+  pickers.push(p);
+  return p;
+}
+function buildCatSelects() {
+  for (const p of pickers) {
+    const keep = p.cat.value || load(p.key + ".cat", "");
+    p.cat.textContent = "";
+    p.cat.append(el("option", { value: "", text: "All categories" }));
+    ITEMS.cats.forEach((c, i) => p.cat.append(el("option", { value: String(i), text: c })));
+    p.cat.value = keep;
+    if (p.cat.value !== keep) p.cat.value = "";
+  }
+}
+
+/* ---- Units ---- */
+$("unitFilter").addEventListener("input", () => renderUnitList(true));
+function renderUnitList(force) {
+  const list = $("ulist");
+  const f = $("unitFilter").value.toLowerCase();
+  const key = JSON.stringify([f, selUnit, S.units.map((u) => [u.id, u.name, u.level, u.job, u.force])]);
+  if (!force && list.dataset.key === key) return;
+  list.dataset.key = key;
+  list.textContent = "";
+  let other = false, army = 0;
+  for (const u of S.units) {
+    if (f && !u.name.toLowerCase().includes(f) && !u.job.toLowerCase().includes(f)) continue;
+    if (u.force === 0) army++;
+    if (u.force !== 0 && !other) { other = true; list.append(el("div", { class: "grp", text: "Other units (not in the army list)" })); }
+    if (u.force === 0 && army === 1) list.append(el("div", { class: "grp", text: "Army" }));
+    const b = el("button", { type: "button", "aria-current": u.id === selUnit ? "true" : "false" },
+      el("span", { style: "min-width:0;display:flex;flex-direction:column" }, el("span", { text: u.name }), el("span", { class: "job", text: u.job })),
+      el("span", { class: "lv num", text: "Lv " + u.level }));
+    b.onclick = () => { selUnit = u.id; store("unit", u.id); renderUnits(true); };
+    list.append(b);
+  }
+  if (!list.childElementCount) list.append(el("div", { class: "muted small", style: "padding:8px", text: "No unit matches." }));
+}
+let ranksOpen = load("ranksOpen", "") === "1";
+function rankRow(u, k) {
+  const r = u.ranks[k], max = !r[2];
+  return el("tr", null,
+    el("td", { text: S.tracks[k] }),
+    el("td", { class: "num", style: "white-space:nowrap", text: r[1] + (max ? " · max" : "") }),
+    el("td", { class: "num muted", text: fmt(r[0]) + (max ? "" : " / " + fmt(r[2])) }),
+    el("td", { class: "acts" },
+      el("button", { class: "b tiny", disabled: max, "data-act": "track", "data-k": k }, "+N"),
+      el("button", { class: "b tiny", disabled: max, "data-act": "track_next", "data-k": k }, "Next rank"),
+      el("button", { class: "b tiny", disabled: max, "data-act": "track_max", "data-k": k }, "Max")));
+}
+function renderUnits(force) {
+  const empty = !S.loaded || !S.units.length;
+  $("unitsEmpty").hidden = !empty;
+  $("unitsMain").hidden = empty;
+  if (empty) return;
+  if (!unitById(selUnit)) selUnit = (unitById(load("unit", "")) || S.units[0]).id;
+  renderUnitList(force);
+  const u = unitById(selUnit), d = $("udetail");
+  $("amtTrack").max = S.track_max > 1 ? S.track_max : 999;
+  const key = JSON.stringify([u, S.track_max, ITEMS && ITEMS.n, SKILLS && SKILLS.n, S.battle, S.classes, S.skills_ok, S.pool, S.rides_ok, S.sup_ok, S.sup_th,
+    u.sup.map((sv) => S.units[sv[0]] && S.units[sv[0]].sup_rec)]);
+  if (!force && d.dataset.key === key) return;
+  d.dataset.key = key;
+  d.textContent = "";
+  const head = el("div", { class: "uhead" }, el("span", { class: "name", text: u.name }), el("span", { class: "muted", text: u.job }));
+  const maxed = !u.exp_next;
+  const pct = maxed ? 100 : Math.min(100, Math.round(((u.exp % 100) / 100) * 100));
+  const lvl = el("div", { class: "stack", style: "gap:8px" },
+    el("div", { class: "row" }, el("strong", { class: "num", text: "Level " + u.level + (maxed ? " (max)" : "") }),
+      el("span", { class: "muted num", text: fmt(u.exp) + " EXP" + (maxed ? "" : ", next level at " + fmt(u.exp_next)) }),
+      el("span", { class: "meter", "aria-hidden": "true" }, el("i", { style: "width:" + pct + "%" }))),
+    el("div", { class: "row" },
+      el("button", { class: "b", disabled: maxed, "data-act": "levels" }, "+N levels"),
+      el("button", { class: "b", disabled: maxed, "data-act": "exp" }, "+N EXP"),
+      el("button", { class: "b", disabled: maxed, "data-act": "maxlevel" }, "Max level")));
+  let cls;
+  if (u.cexp_state === 1) {
+    const full = u.cexp >= u.cexp_max;
+    cls = el("div", { class: "stack", style: "gap:8px" },
+      el("div", { class: "row" }, el("strong", { text: "Class EXP" }), el("span", { class: "muted", text: u.cjob }),
+        el("span", { class: "muted num", text: u.cexp + " / " + u.cexp_max }),
+        el("span", { class: "meter", "aria-hidden": "true" }, el("i", { style: "width:" + (u.cexp_max ? Math.round(100 * u.cexp / u.cexp_max) : 0) + "%" }))),
+      el("div", { class: "row" },
+        el("button", { class: "b", disabled: full, "data-act": "cexp" }, "+N class EXP"),
+        el("button", { class: "b", disabled: full, "data-act": "cexpmax" }, "Max class EXP")));
+  } else cls = el("div", { class: "muted", text: u.cexp_state === 2 ? "Class EXP: in a temporary class (the game gives none)" : "Class EXP: none for this class" });
+  const tb = el("tbody");
+  for (let k = 0; k < u.ranks.length; k++) tb.append(rankRow(u, k));
+  const maxedAll = u.ranks.every((r) => !r[2]);
+  const ranks = el("details", { class: "ranks", open: ranksOpen },
+    el("summary", null, el("span", { class: "h3", text: "Skill ranks" }), el("span", { class: "muted small", text: maxedAll ? "all at max" : u.ranks.filter((r) => !r[2]).length + " of " + u.ranks.length + " at max" })),
+    el("div", { class: "row", style: "margin:6px 0" }, el("button", { class: "b tiny", "data-act": "all_next", disabled: maxedAll }, "All: next rank"), el("button", { class: "b tiny", "data-act": "all_max", disabled: maxedAll }, "All: max")),
+    el("div", { class: "tablewrap" }, el("table", null, el("thead", null, el("tr", null, el("th", { text: "Track" }), el("th", { text: "Rank" }), el("th", { text: "EXP" }), el("th"))), tb)));
+  ranks.addEventListener("toggle", () => { ranksOpen = ranks.open; store("ranksOpen", ranksOpen ? "1" : ""); });
+  const items = el("div");
+  items.append(el("div", { class: "row", style: "justify-content:space-between;margin-bottom:6px" }, el("h3", { style: "margin:0", text: "Items" }),
+    S.inv_ok ? el("button", { class: "b tiny", "data-act": "repair_all" }, "Repair all") : null));
+  if (!S.inv_ok) items.append(el("div", { class: "muted", text: "The inventory is off in this build." }));
+  else if (!u.slots.length) items.append(el("div", { class: "muted", text: "No items" }));
+  else {
+    const ib = el("tbody");
+    let spells = false;
+    for (const sl of u.slots) {
+      const [k, hex, idx, used, mult, eq] = sl;
+      if (k >= 6 && !spells) { spells = true; ib.append(el("tr", null, el("td", { colspan: 3, class: "muted small", text: "Spells" }))); }
+      ib.append(el("tr", null,
+        el("td", null, itemName(idx), eq ? el("span", { class: "eq", text: "E" }) : null),
+        el("td", { class: "num muted", text: usesText(idx, used, mult) }),
+        el("td", { class: "acts" },
+          el("button", { class: "b tiny", disabled: !used, "data-act": "repair", "data-k": k, "data-x": hex }, "Repair"),
+          el("button", { class: "b tiny", "data-act": "to_convoy", "data-k": k, "data-x": hex }, "To convoy"),
+          el("button", { class: "b tiny danger", "data-act": "delete", "data-k": k, "data-x": hex, "data-n": itemName(idx) }, "Delete"))));
+    }
+    items.append(el("div", { class: "tablewrap" }, el("table", null, ib)));
+  }
+  d.append(head, el("div", { class: "stack" }, lvl, cls, ranks, statsBlock(u), supportsBlock(u), abilitiesBlock(u), classBlock(u), rideBlock(u), items));
+  $("giveTo").textContent = u.name;
+  amountLabels();
+}
+/* ---- abilities and class (2.1) ---- */
+function abilitiesBlock(u) {
+  const box = el("div", { class: "stack", style: "gap:8px" });
+  box.append(el("h3", { style: "margin:0", text: "Abilities and combat arts" }));
+  if (!S.skills_ok) { box.append(el("div", { class: "muted", text: "Abilities and classes are off in this build." })); return box; }
+  if (!SKILLS) { box.append(el("div", { class: "muted", text: "Loading the skill names…" })); return box; }
+  if (S.battle) box.append(el("div", { class: "muted small", text: "A battle is loaded: equip abilities between battles." }));
+  for (const [kind, title, eq, slots] of [[1, "Abilities", u.abils, S.abil_slots], [2, "Combat arts", u.arts, u.art_slots]]) {
+    const free = eq.length < slots && !S.battle;
+    const tb = el("tbody");
+    for (const i of eq) tb.append(el("tr", null, el("td", null, skillName(i), el("span", { class: "eq", text: "E" })), el("td", { class: "acts" },
+      el("button", { class: "b tiny", disabled: S.battle, "data-act": "skill_off", "data-k": i }, "Take off"))));
+    const rest = u.learned.filter((i) => skillKind(i) === kind && !eq.includes(i));
+    for (const i of rest) tb.append(el("tr", null, el("td", { class: "muted", text: skillName(i) }), el("td", { class: "acts" },
+      el("button", { class: "b tiny", disabled: !free, "data-act": "skill_on", "data-k": i }, "Equip"))));
+    box.append(el("div", { class: "row", style: "justify-content:space-between" }, el("strong", { text: title }),
+      el("span", { class: "muted small num", text: eq.length + " / " + slots + " equipped" + (rest.length ? ", " + rest.length + " more learned" : "") })));
+    if (tb.childElementCount) box.append(el("div", { class: "tablewrap" }, el("table", null, tb)));
+    else box.append(el("div", { class: "muted small", text: "None learned yet." }));
+  }
+  const always = u.learned.filter((i) => { const k = skillKind(i); return k !== 1 && k !== 2; }).length;
+  box.append(el("div", { class: "muted small", text: "The game works the learned list out from level, ranks, class and mastered classes. " +
+    (always ? (always === 1 ? "1 more learned skill is" : always + " more learned skills are") + " always on (class skills, commands…)." : "") }));
+  return box;
+}
+function classBlock(u) {
+  const box = el("div", { class: "stack", style: "gap:8px" });
+  box.append(el("div", { class: "row" }, el("h3", { style: "margin:0", text: "Class" }), el("span", { class: "muted", text: u.job })));
+  if (!S.skills_ok) return box;
+  if (u.temp_class) { box.append(el("div", { class: "muted small", text: "In a temporary class: no class change now." })); return box; }
+  if (S.battle) { box.append(el("div", { class: "muted small", text: "A battle is loaded: change classes between battles." })); return box; }
+  box.append(el("div", { class: "row" }, el("button", { class: "b", "data-act": "class_list" }, "Show the classes " + u.name + " can change to"),
+    el("span", { class: "muted small", text: "Only what the game's own class change menu would offer (passed trials, allowed for this character)." })));
+  const c = S.classes;
+  if (c && c.ready && c.unit === u.id) {
+    if (!c.list.length) box.append(el("div", { class: "muted", text: "None right now. Pass a class trial in the game first." }));
+    else {
+      const tb = el("tbody");
+      for (const [hex, name, tier] of c.list) tb.append(el("tr", null, el("td", { text: name }), el("td", { class: "muted", text: TIERS[tier] || "" }),
+        el("td", { class: "acts" }, el("button", { class: "b tiny", "data-act": "class_set", "data-x": hex, "data-n": name }, "Change"))));
+      box.append(el("div", { class: "tablewrap" }, el("table", null, tb)));
+    }
+    if (c.qual_ok && c.qual && c.qual.length) box.append(qualifyBlock(u, c));
+    if (c.others) box.append(el("div", { class: "muted small", text: c.others + " other classes are not open to " + u.name + " now." }));
+  }
+  return box;
+}
+/* 2.4: set stats directly, up to each stat's own cap (the game's) */
+function statsBlock(u) {
+  const box = el("div", { class: "stack", style: "gap:8px" });
+  if (!S.stat_ok || !u.stats || !u.stats.length) return box;
+  box.append(el("div", { class: "row", style: "justify-content:space-between" }, el("h3", { style: "margin:0", text: "Stats" }),
+    el("button", { class: "b tiny", disabled: S.battle, "data-act": "stat_all" }, "All to their cap")));
+  if (S.battle) box.append(el("div", { class: "muted small", text: "A battle is loaded: change stats between battles." }));
+  const tb = el("tbody");
+  u.stats.forEach(([v, cap], k) => {
+    const btn = (d) => el("button", { class: "b tiny", disabled: S.battle || v + d < 0 || v + d > cap, "data-act": "stat_set", "data-k": k, "data-v": v + d }, (d > 0 ? "+" : "") + d);
+    tb.append(el("tr", null, el("td", { text: S.stat_names[k] }), el("td", { class: "num", text: v + " / " + cap }),
+      el("td", { class: "acts" }, btn(-10), btn(-1), btn(1), btn(10),
+        el("input", { type: "number", min: "0", max: String(cap), value: String(v), "aria-label": S.stat_names[k] + " value", "data-in": k, style: "width:70px;margin-left:6px" }),
+        el("button", { class: "b tiny", disabled: S.battle, "data-act": "stat_type", "data-k": k }, "Set"),
+        el("button", { class: "b tiny", disabled: S.battle || v >= cap, "data-act": "stat_set", "data-k": k, "data-v": -1 }, "Max"))));
+  });
+  box.append(el("div", { class: "tablewrap" }, el("table", null, tb)),
+    el("div", { class: "muted small", text: "Without equipment and skill bonuses. The cap is the game's own for this unit and class (FEFW Stat Cap: Speed and Dex 200)." }));
+  return box;
+}
+/* 2.5: the unit's supports with the other listed units; points go through the game's own add (its limits apply) */
+const SUP_NEXT = -1, SUP_MAX = -2;
+let supOpen = load("supOpen", "") === "1";
+function supportsBlock(u) {
+  const box = el("div");
+  if (!S.sup_ok || !S.sup_th.length) return box;
+  const th = S.sup_th, top = th.length, last = th[top - 1];
+  const rows = u.sup.map(([pi, lv, pts, held, pair]) => ({ mate: S.units[pi], lv, pts, held, pair }))
+    .filter((r) => r.mate).sort((a, b) => b.lv - a.lv || b.pts - a.pts || a.mate.name.localeCompare(b.mate.name));
+  const atTop = rows.filter((r) => r.lv >= top).length;
+  const det = el("details", { class: "ranks", open: supOpen },
+    el("summary", null, el("span", { class: "h3", text: "Supports" }),
+      el("span", { class: "muted small", text: !u.sup_rec || u.sup_rec === "0" ? "none for this character" : rows.length + (u.sup_more ? "+" + u.sup_more : "") + " with listed units" + (rows.length ? ", " + atTop + " at Lv " + top : "") })));
+  det.addEventListener("toggle", () => { supOpen = det.open; store("supOpen", supOpen ? "1" : ""); });
+  if (!rows.length) { det.append(el("div", { class: "muted small", style: "margin-top:6px", text: "No supports with the listed units." })); return det; }
+  if (S.battle) det.append(el("div", { class: "muted small", style: "margin-top:6px", text: "A battle is loaded: change supports between battles." }));
+  const n = clampInput($("amtSup"));
+  det.append(el("div", { class: "row", style: "margin:6px 0" },
+    el("button", { class: "b tiny", disabled: S.battle || atTop === rows.length, "data-act": "sup_all_next" }, "All: next level"),
+    el("button", { class: "b tiny", disabled: S.battle || atTop === rows.length, "data-act": "sup_all_top" }, "All: top level")));
+  const tb = el("tbody");
+  for (const r of rows) {
+    const max = r.lv >= top, cap = r.held ? (max ? r.pts : th[r.lv] - 1) : last;
+    const pct = max ? 100 : Math.max(0, Math.min(100, Math.round(100 * (r.pts - th[r.lv - 1]) / (th[r.lv] - th[r.lv - 1]))));
+    const btn = (v, t, off) => el("button", { class: "b tiny", disabled: S.battle || off, "data-act": "sup_add", "data-k": r.pair, "data-x": r.mate.sup_rec, "data-v": v }, t);
+    tb.append(el("tr", null,
+      el("td", { text: r.mate.name }),
+      el("td", { class: "num" }, "Lv " + r.lv + (max ? " (top)" : ""), r.held && !max ? el("span", { class: "held", title: "The game holds this support at its level for now: it rises no further, from battles either. Points up to the next level still count.", text: "held for now" }) : null),
+      el("td", { class: "num muted" }, fmt(r.pts) + (max ? "" : " / " + fmt(th[r.lv])),
+        el("span", { class: "meter", style: "display:inline-block;width:70px;min-width:0;vertical-align:middle;margin-left:8px", "aria-hidden": "true" }, el("i", { style: "width:" + pct + "%" }))),
+      el("td", { class: "acts" }, btn(n, "+" + n, r.pts >= cap), btn(SUP_NEXT, "Next level", max || r.held), btn(SUP_MAX, "Top", max || r.held))));
+  }
+  det.append(el("div", { class: "tablewrap" }, el("table", { class: "sup" },
+    el("thead", null, el("tr", null, el("th", { text: "Partner" }), el("th", { text: "Level" }), el("th", { text: "Points" }), el("th"))), tb)),
+    el("div", { class: "muted small", style: "margin-top:6px", text: "Support Lv 1 to " + top + " (Lv " + top + " at " + fmt(last) + " points). Points go through the game's own code, the same as from battles, " +
+      "so its limits apply. With a support multiplier mod (Support x5) the editor still adds exactly what the button says." + (u.sup_more ? " " + u.sup_more + " more are not listed (too many): use the All buttons." : "") }));
+  return det;
+}
+/* 2.3: the unit's mount: the army's free mounts of the kind its class rides, or a new animal of that kind */
+const RIDE_KINDS = ["", "horse", "Ornius", "pegasus", "Bau", "elephant"];
+function rideBlock(u) {
+  const box = el("div", { class: "stack", style: "gap:8px" });
+  if (!S.rides_ok) return box;
+  const rides = new Map(S.rides.map((r) => [r[0], r]));
+  const name = (i) => (rides.get(i) || [0, i ? "ride #" + i : "none"])[1];
+  box.append(el("div", { class: "row" }, el("h3", { style: "margin:0", text: "Mount" }), el("span", { class: "muted", text: name(u.ride) }),
+    u.ride_kind ? el("span", { class: "muted small", text: "(the class rides a " + RIDE_KINDS[u.ride_kind] + ")" }) : null));
+  if (!u.ride_kind) { box.append(el("div", { class: "muted small", text: u.temp_class ? "In a temporary class." : "This class does not ride an animal." })); return box; }
+  if (S.battle) { box.append(el("div", { class: "muted small", text: "A battle is loaded: change mounts between battles." })); return box; }
+  if (!S.pool.ok) { box.append(el("div", { class: "muted small", text: "The game's ride pool is not loaded." })); return box; }
+  const free = S.pool.recs.filter(([, ri, owner]) => !owner && rides.get(ri) && rides.get(ri)[2] === u.ride_kind);
+  if (free.length) {
+    const tb = el("tbody");
+    for (const [rec, ri] of free) tb.append(el("tr", null, el("td", { text: name(ri) }), el("td", { class: "acts" },
+      el("button", { class: "b tiny", "data-act": "ride_set", "data-k": rec, "data-x": ri.toString(16) }, "Ride"))));
+    box.append(el("strong", { text: "The army's free mounts" }), el("div", { class: "tablewrap" }, el("table", null, tb)));
+  }
+  const full = S.pool.n >= S.pool.max;
+  const tb = el("tbody");
+  for (const [ri, nm, kind, canNew] of S.rides) if (kind === u.ride_kind && canNew) tb.append(el("tr", null, el("td", { text: nm }), el("td", { class: "acts" },
+    el("button", { class: "b tiny", disabled: full, "data-act": "ride_new", "data-k": ri, "data-n": nm }, "Get"))));
+  box.append(el("div", { class: "row", style: "justify-content:space-between" }, el("strong", { text: "A new mount" }),
+    el("span", { class: "muted small num", text: "the army has " + S.pool.n + " / " + S.pool.max })), el("div", { class: "tablewrap" }, el("table", null, tb)));
+  box.append(el("div", { class: "muted small", text: "Switching keeps the old mount with the army. Rocinan and Bucephalus are not offered (unique)." }));
+  return box;
+}
+/* 2.2: what passing a class trial gives, without the trial: the game's own trial-pass step; Divine classes and Dancer use up their one item */
+function qualifyBlock(u, c) {
+  const box = el("div", { class: "stack", style: "gap:6px" });
+  box.append(el("h3", { style: "margin:8px 0 0", text: "Qualify (as passing the class trial)" }));
+  box.append(el("div", { class: "muted small", text: "Divine classes and Dancer use up their one item, as the trial does (the temple's Return qualification gives it back). " +
+    "Other classes' licenses are not taken. Then the class is in the list above." }));
+  const tb = el("tbody");
+  for (const [hex, name, tier, item, iname, have, holder, locked] of c.qual) {
+    let why = "", note = "";
+    if (item) {
+      if (c.guest) why = "a guest: the game would not give the " + iname + " back";
+      else if (holder) why = "held by " + holder + " (one " + iname + ")";
+      else if (have <= 0) why = "needs the " + iname + " (none here)";
+      else note = "uses 1 " + iname + " (" + have + " here)";
+    }
+    if (!why && locked) note += (note ? "; " : "") + "the game would not offer this trial yet";
+    const act = why ? el("span", { class: "muted small", text: why })
+      : el("button", { class: "b tiny", "data-act": "class_qualify", "data-x": hex, "data-n": name, "data-i": item ? iname : "" }, "Qualify");
+    tb.append(el("tr", null, el("td", { text: name }), el("td", { class: "muted", text: TIERS[tier] || "" }),
+      el("td", { class: "muted small", text: note }), el("td", { class: "acts" }, act)));
+  }
+  box.append(el("div", { class: "tablewrap" }, el("table", null, tb)));
+  return box;
+}
+/* the amounts change only the buttons' words: rebuilding them would lose a click that is on its way */
+function amountLabels() {
+  const nl = clampInput($("amtLevels")), ne = clampInput($("amtExp")), nc = clampInput($("amtCexp")), nt = clampInput($("amtTrack"));
+  const set = (act, t) => document.querySelectorAll('#udetail button[data-act="' + act + '"]').forEach((b) => (b.textContent = t));
+  set("levels", "+" + nl + (nl === 1 ? " level" : " levels"));
+  set("exp", "+" + ne + " EXP");
+  set("cexp", "+" + nc + " class EXP");
+  set("track", "+" + nt);
+  const ns = clampInput($("amtSup"));
+  document.querySelectorAll('#udetail button[data-act="sup_add"]').forEach((b) => {
+    if (parseInt(b.dataset.v, 10) > 0) { b.dataset.v = String(ns); b.textContent = "+" + ns; }
+  });
+  document.querySelector('[data-all="levels"]').textContent = "Everyone +" + nl + (nl === 1 ? " level" : " levels");
+}
+$("udetail").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]");
+  if (!b || b.disabled) return;
+  const u = unitById(selUnit);
+  if (!u) return;
+  const k = b.dataset.k !== undefined ? parseInt(b.dataset.k, 10) : 0, x = b.dataset.x;
+  const unit = u.id;
+  switch (b.dataset.act) {
+    case "levels": cmd("levels", { unit, amount: clampInput($("amtLevels")) }); break;
+    case "exp": cmd("exp", { unit, amount: clampInput($("amtExp")) }); break;
+    case "maxlevel": cmd("levels", { unit, amount: 99 }); break;
+    case "cexp": cmd("class_exp", { unit, amount: clampInput($("amtCexp")) }); break;
+    case "cexpmax": cmd("class_exp", { unit, amount: 1023 }); break;
+    case "track": cmd("track", { unit, kind: k, amount: clampInput($("amtTrack")) }); break;
+    case "track_next": cmd("track_next", { unit, kind: k }); break;
+    case "track_max": cmd("track", { unit, kind: k, amount: S.track_max }); break;
+    case "all_next": cmd("track_next", { unit, kind: -1 }); break;
+    case "all_max": cmd("track", { unit, kind: -1, amount: S.track_max }); break;
+    case "repair_all": cmd("unit_repair", { unit, kind: -1 }); break;
+    case "repair": cmd("unit_repair", { unit, kind: k, extra: x }); break;
+    case "to_convoy": cmd("unit_to_convoy", { unit, kind: k, extra: x }); break;
+    case "delete":
+      ask("Delete " + b.dataset.n + " from " + u.name + "?", "It is gone for good, not sent to the convoy.", "Delete",
+        () => cmd("unit_remove", { unit, kind: k, extra: x }));
+      break;
+    case "skill_on": cmd("skill_on", { unit, kind: k }); break;
+    case "skill_off": cmd("skill_off", { unit, kind: k }); break;
+    case "class_list": cmd("class_list", { unit }); break;
+    case "class_set":
+      ask("Change " + u.name + " to " + b.dataset.n + "?", "Through the game's own class change, as the class change menu does. Load an older save to go back.",
+        "Change class", () => cmd("class_set", { unit, extra: x }));
+      break;
+    case "ride_set": cmd("ride_set", { unit, kind: k, extra: x }); break;
+    case "stat_set": cmd("stat_set", { unit, kind: k, amount: parseInt(b.dataset.v, 10) }); break;
+    case "sup_add": cmd("sup_add", { unit, kind: k, amount: parseInt(b.dataset.v, 10), extra: x }); break;
+    case "sup_all_next": cmd("sup_add", { unit, kind: -1, amount: SUP_NEXT }); break;
+    case "sup_all_top":
+      ask("Raise every support of " + u.name + " to the top level?", "Every support with a listed unit goes to Lv " + S.sup_th.length +
+        ", where the game lets it (supports it holds at their level stay there). Load an older save to go back.", "Yes", () => cmd("sup_add", { unit, kind: -1, amount: SUP_MAX }));
+      break;
+    case "stat_all": ask("Set every stat of " + u.name + " to its cap?", "Load an older save to go back.", "Yes", () => cmd("stat_set", { unit, kind: -1, amount: -1 })); break;
+    case "stat_type": {
+      const inp = $("udetail").querySelector('input[data-in="' + k + '"]');
+      const v = inp ? clampInput(inp) : 0;
+      cmd("stat_set", { unit, kind: k, amount: v });
+      break;
+    }
+    case "ride_new":
+      ask("Give " + u.name + " a new " + b.dataset.n + "?", "A fresh animal at bond level 1, as if caught. " + u.name +
+        "'s current mount stays with the army. It takes one of the army's " + S.pool.max + " mount places.", "Get it", () => cmd("ride_new", { unit, kind: k }));
+      break;
+    case "class_qualify":
+      ask("Qualify " + u.name + " for " + b.dataset.n + "?", (b.dataset.i ? "Uses up 1 " + b.dataset.i + " (from " + u.name + "'s items, else the convoy), as the trial does. " : "No license is taken. ") +
+        "Then the game's own trial-pass step runs: the class is qualified and stats below its minimums are raised. Load an older save to go back.",
+        "Qualify", () => cmd("class_qualify", { unit, extra: x }));
+      break;
+  }
+});
+["amtLevels", "amtExp", "amtCexp", "amtTrack", "amtSup"].forEach((id) => {
+  $(id).value = load(id, $(id).value);
+  $(id).addEventListener("input", () => { if ($(id).value !== "") amountLabels(); });
+  $(id).addEventListener("change", () => { clampInput($(id)); store(id, $(id).value); amountLabels(); });
+});
+document.querySelectorAll("[data-all]").forEach((b) => (b.onclick = () => {
+  const n = clampInput($("amtLevels")), army = S.units.length;
+  const what = { levels: ["Give everyone +" + n + (n === 1 ? " level" : " levels") + "?", () => cmd("levels", { amount: n })],
+    class: ["Give everyone max class EXP?", () => cmd("class_exp", { amount: 1023 })],
+    ranks1: ["Raise every skill rank of everyone by one?", () => cmd("track_next", { kind: -1 })],
+    ranksmax: ["Max every skill rank of everyone?", () => cmd("track", { kind: -1, amount: S.track_max })],
+    sup1: ["Raise every support between listed units by one level?", () => cmd("sup_add", { kind: -1, amount: SUP_NEXT })],
+    suptop: ["Raise every support between listed units to the top level?", () => cmd("sup_add", { kind: -1, amount: SUP_MAX })] }[b.dataset.all];
+  ask(what[0], "This changes all " + army + " listed units at once and cannot be undone here (load an older save to go back).", "Yes, everyone", what[1]);
+}));
+const givePicker = makePicker($("givePicker"), "give", () => updateGive());
+const giveRow = el("div", { class: "row" },
+  el("label", { class: "f" }, "Count ", el("input", { type: "number", id: "giveCount", min: "1", max: "99", value: "1" })),
+  el("button", { class: "b primary", id: "giveBtn", disabled: true }, "Give"));
+$("givePicker").append(giveRow);
+function updateGive() {
+  const it = byIdx.get(givePicker.sel);
+  $("giveBtn").disabled = !it || !S || !S.inv_ok;
+  $("giveBtn").textContent = it ? "Give " + clampInput($("giveCount")) + " " + it[1] : "Give";
+}
+$("giveCount").addEventListener("change", updateGive);
+$("giveBtn").onclick = () => { const u = unitById(selUnit); if (u && givePicker.sel) cmd("give", { unit: u.id, kind: givePicker.sel, amount: clampInput($("giveCount")) }); };
+
+/* ---- Inventory ---- */
+const invPicker = makePicker($("invPicker"), "inv", () => updateInv());
+function updateInv() {
+  const it = byIdx.get(invPicker.sel);
+  const n = clampInput($("invCount"));
+  $("invAdd").disabled = !it;
+  $("invAdd").textContent = it ? "Add " + n + " " + it[1] + " to the convoy" : "Add to the convoy";
+  $("invGive").disabled = !it || !$("invUnit").value;
+  $("invGive").textContent = it ? "Give " + Math.min(n, 99) + " " + it[1] : "Give";
+  const c = invPicker.catVal();
+  $("invAll").disabled = c < 0 || !ITEMS;
+  if (ITEMS && c >= 0) {
+    $("invAll").textContent = "Add every " + ITEMS.cats[c] + " item, " + Math.min(n, 99) + " of each…";
+    $("invAllHint").textContent = "Asks before it adds anything. Count is how many of each (up to 99).";
+  } else { $("invAll").textContent = "Add every item of the category…"; $("invAllHint").textContent = "Pick a category above (not All). Count is how many of each."; }
+}
+$("invCount").addEventListener("change", updateInv);
+$("invUnit").addEventListener("change", updateInv);
+$("invAdd").onclick = () => { if (invPicker.sel) cmd("convoy_add", { kind: invPicker.sel, amount: clampInput($("invCount")) }); };
+$("invGive").onclick = () => {
+  if (invPicker.sel && $("invUnit").value) cmd("give", { unit: $("invUnit").value, kind: invPicker.sel, amount: Math.min(99, clampInput($("invCount"))) });
+};
+$("invAll").onclick = () => {
+  const c = invPicker.catVal();
+  if (c < 0 || !ITEMS || !S) return;
+  const n = Math.min(99, clampInput($("invCount")));
+  const list = ITEMS.items.filter((it) => it[6] === c);
+  const stacking = list.filter((it) => it[5]).length, single = list.length - stacking;
+  const free = Math.max(0, S.convoy.cap - S.convoy.used), need = single * n;
+  let detail = "";
+  if (single) detail += single + " of them take a convoy space each: " + fmt(need) + " spaces needed, " + fmt(free) + " free" + (need > free ? " (the rest are left out)" : "") + ". ";
+  if (stacking) detail += stacking + " of them stack (up to 999 each, no space used).";
+  ask("Add all " + list.length + " " + ITEMS.cats[c] + " items, " + n + " of each, to the convoy?", detail, "Yes, add them",
+    () => cmd("convoy_add_all", { kind: c, amount: n }));
+};
+$("convoyFilter").addEventListener("input", () => renderConvoy(true));
+function renderInvUnits() {
+  const sel = $("invUnit"), keep = sel.value;
+  const key = JSON.stringify(S.units.map((u) => [u.id, u.name]));
+  if (sel.dataset.key === key) return;
+  sel.dataset.key = key;
+  sel.textContent = "";
+  for (const u of S.units) sel.append(el("option", { value: u.id, text: u.name + (u.force ? " (other list)" : "") }));
+  if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
+}
+function renderConvoy(force) {
+  const box = $("convoyTable"), cv = S.convoy;
+  $("convoySpace").textContent = cv.ok ? "Space " + fmt(cv.used) + " / " + fmt(cv.cap) : "";
+  const f = $("convoyFilter").value.toLowerCase();
+  const key = JSON.stringify([cv, f, ITEMS && ITEMS.n]);
+  if (!force && box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.textContent = "";
+  if (!cv.ok) { box.append(el("div", { class: "muted", text: "The convoy is not loaded." })); return; }
+  /* entries holding the very same item (same uses) are one row: the convoy keeps a separate entry for each single weapon */
+  const groups = new Map();
+  for (const e of cv.entries) {
+    const [entry, count, hex, idx] = e;
+    const g = groups.get(hex) || { hex, idx, used: e[4], mult: e[5], name: itemName(idx), entries: [], total: 0 };
+    g.entries.push([entry, count]);
+    g.total += count;
+    groups.set(hex, g);
+  }
+  const rows = [...groups.values()].filter((g) => !f || g.name.toLowerCase().includes(f));
+  rows.sort((a, b) => a.name.localeCompare(b.name) || a.used - b.used);
+  convoyGroups = groups;
+  if (!rows.length) { box.append(el("div", { class: "muted", text: cv.entries.length ? "Nothing matches." : "The convoy is empty." })); return; }
+  const tb = el("tbody");
+  for (const g of rows) {
+    tb.append(el("tr", null,
+      el("td", { text: g.name }),
+      el("td", { class: "num", text: "×" + fmt(g.total) }),
+      el("td", { class: "num muted", text: usesText(g.idx, g.used, g.mult) }),
+      el("td", { class: "acts" },
+        el("button", { class: "b tiny", "data-g": g.hex, "data-every": "0" }, "Take out 1"),
+        g.total > 1 ? el("button", { class: "b tiny danger", "data-g": g.hex, "data-every": "1" }, "Take out all") : null)));
+  }
+  box.append(el("table", null, el("thead", null, el("tr", null, el("th", { text: "Item" }), el("th", { text: "Count" }), el("th", { text: "Uses" }), el("th"))), tb));
+}
+let convoyGroups = new Map();
+$("convoyTable").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-g]");
+  if (!b) return;
+  const g = convoyGroups.get(b.dataset.g);
+  if (!g) return;
+  if (b.dataset.every === "0") { const [entry] = g.entries[g.entries.length - 1]; cmd("convoy_remove", { kind: entry, amount: 1, extra: g.hex }); return; }
+  ask("Take out all " + fmt(g.total) + " " + g.name + "?", "They are gone for good.", "Take them out",
+    () => cmdSeq(g.entries.map(([entry, count]) => ["convoy_remove", { kind: entry, amount: count, extra: g.hex }])));
+});
+
+/* ---- Free time ---- */
+document.querySelectorAll("[data-rewind]").forEach((b) => (b.onclick = () => cmd("time_back", { kind: $("tPast").checked ? 1 : 0, amount: parseInt(b.dataset.rewind, 10) })));
+function renderTime() {
+  const c = S.clock;
+  const off = !S.time_ok ? "Not available: the game's clock code differs from update 131072." : !c.ok ? "No game loaded yet." : "";
+  $("timeOff").hidden = !off;
+  $("timeOff").textContent = off;
+  $("timeMain").hidden = !!off;
+  if (off) return;
+  $("tNow").textContent = fmtClock(c.now);
+  $("tNowSub").textContent = fmtDate(c.now) + ", " + timeOfDay(c.now[3]);
+  if (!c.has_deadline) {
+    $("tEnd").textContent = "–"; $("tEndSub").textContent = "Not in free time right now";
+    $("tLeft").textContent = "–"; $("tLeftSub").textContent = "";
+    $("tLeft").classList.remove("warn");
+  } else {
+    $("tEnd").textContent = fmtClock(c.deadline);
+    $("tEndSub").textContent = fmtDate(c.deadline) + ", " + timeOfDay(c.deadline[3]);
+    $("tLeft").textContent = fmtSpan(Math.max(0, c.left));
+    $("tLeftSub").textContent = c.left < 6 * 3600 ? "Less than one time of day left" : "";
+    $("tLeft").classList.toggle("warn", c.left < 6 * 3600);
+  }
+  const can = c.has_deadline && ($("tPast").checked || c.back > 0);
+  document.querySelectorAll("[data-rewind]").forEach((b) => (b.disabled = !can));
+  $("tFloor").textContent = !c.has_deadline ? "Rewinding works during free time." : c.floor_ok
+    ? "Can go back to " + fmtDate(c.floor) + " " + fmtClock(c.floor) + ", " + fmtSpan(Math.max(0, c.back)) + " earlier." : "";
+}
+$("tPast").addEventListener("change", renderTime);
+
+/* ---- Gold ---- */
+document.querySelectorAll("[data-gold]").forEach((b) => (b.onclick = () => cmd("gold_add", { amount: parseInt(b.dataset.gold, 10) })));
+$("goldMax").onclick = () => cmd("gold_set", { amount: 9999999 });
+$("goldSetBtn").onclick = () => cmd("gold_set", { amount: clampInput($("goldSet")) });
+function renderGold() {
+  $("goldNow").textContent = S.gold_ok ? fmt(S.gold) : "No game loaded yet";
+  document.querySelectorAll("#p-gold button").forEach((b) => (b.disabled = !S.gold_ok));
+}
+
+/* ---- all ---- */
+/* While a mouse button or finger is down, nothing is rebuilt, so the press lands on the button it started on. */
+let pressing = false;
+document.addEventListener("pointerdown", () => (pressing = true), true);
+const unpress = () => setTimeout(() => { pressing = false; render(); }, 0);
+document.addEventListener("pointerup", unpress, true);
+document.addEventListener("pointercancel", unpress, true);
+function render() {
+  if (!S || pressing) return;
+  if (S.seq !== lastSeq) { if (lastSeq !== -1 && S.status) showStatus(S.status, true); else if (S.status) showStatus(S.status, false); lastSeq = S.seq; }
+  const invOff = !S.inv_ok ? "Not available: the game's inventory code differs from update 131072." : !ITEMS ? "Load a save in the game first." : "";
+  $("invOff").hidden = !invOff; $("invOff").textContent = invOff; $("invMain").hidden = !!invOff;
+  $("ugive").hidden = !S.inv_ok || !ITEMS;
+  document.querySelectorAll('[data-all^="sup"]').forEach((b) => { b.hidden = !S.sup_ok; b.disabled = !!S.battle; });
+  if (tab === "units") { renderUnits(false); updateGive(); }
+  if (tab === "inventory" && !invOff) { renderInvUnits(); renderConvoy(false); updateInv(); }
+  if (tab === "time") renderTime();
+  if (tab === "gold") renderGold();
+}
+
+const startTab = (location.hash || "").slice(1) || load("tab", "units");
+setTab(["units", "inventory", "time", "gold"].includes(startTab) ? startTab : "units");
+window.addEventListener("hashchange", () => { const t = location.hash.slice(1); if (["units", "inventory", "time", "gold"].includes(t) && t !== tab) setTab(t); });
+pickers.forEach((p) => p.refresh());
+poll();
+setInterval(() => { if (!document.hidden) poll(); }, 1000);
+</script>
+</body>
+</html>

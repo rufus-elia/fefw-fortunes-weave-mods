@@ -1,0 +1,17 @@
+@nsobid-DB93B0125F4850601D61C3EDDE012F8EB2ECFE77
+
+// FEFW EXP x15 v2: 15x unit EXP, no level-difference penalty, no own-level penalty
+// Fire Emblem: Fortune's Weave, update 131072 (Obelisk Chamber / fefw-recomp exefs patch)
+
+@flag offset_shift 0x100
+
+@enabled
+// Table lookup, found a value: go to the first block below instead of the return.
+007E0414 BB934914
+// Final unit EXP: go to the second block below instead of the return.
+00804EB8 1F014914
+// Block 1 (code cave): level-difference and own-level EXP tables never below 100%, then return as before.
+01A45300 A93E00902A4D45F91F000AEB800000542A5545F91F000AEB810000541F91017142000054880C8052E003082AFD7BC1A8FF0F5FD6
+// Block 2: final unit EXP x15, then return as before.
+01A45334 806E1C530000144BF44F44A9F65743A9F90B40F9F85F42A9FD7BC5A8FF0F5FD6
+@disabled

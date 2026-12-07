@@ -1,0 +1,13 @@
+@nsobid-DB93B0125F4850601D61C3EDDE012F8EB2ECFE77
+
+// FEFW Renown x10: every renown gain x10 (losses unchanged; the game's renown cap still applies)
+// Fire Emblem: Fortune's Weave, update 131072 (Obelisk Chamber / fefw-recomp exefs patch)
+
+@flag offset_shift 0x100
+
+@enabled
+// Renown gain (0x8b8a10), where it keeps the amount: go to the block below instead.
+008B8A34 73324614
+// Block (code cave): amount x10 when positive, at most 0x7fffffff, then back.
+01A45400 F303012A3F000071ED00005449018052297C299BEA7B40B23F010AEB29D18A9AF303092A85CDB917
+@disabled

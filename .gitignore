@@ -1,0 +1,26 @@
+# Never publish game files, dumps, saves or local settings
+*.nsp
+*.xci
+*.nca
+*.nso
+*.nro
+*.npdm
+*.bin
+*.zst
+*.msbt
+*.sav
+*.tar
+main
+romfs/
+nup_dump/
+save/
+saves/
+# generated from your own game dump (src/editor/gen_names.py)
+names.h
+# build leftovers
+*.pdb
+*.lib
+*.o
+__pycache__/
+*.pyc
+dist/
