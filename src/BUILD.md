@@ -26,6 +26,10 @@ python -m ziglang cc -target x86_64-windows-gnu -O2 -shared -o fefw_move.dll    
 
 The editor serves `web/index.html` from its mod folder, so the web page is the file in `mods/FEFW Editor/web/`.
 
+`src/editor/art.inc` (the pictures: it reads the game's texture archives as the game loads them, through the mod API's
+`edit_file`, without changing them) uses `src/editor/third_party/bcdec.h` ([bcdec](https://github.com/iOrange/bcdec), MIT or
+Unlicense) to decode the BC7 textures. Both are included by `fefw_editor.c`; nothing else is needed.
+
 Every game address is checked against the game's code when the mod loads: on another game version a mod (or one part of the
 editor) turns itself off and says so in `ObeliskChamber.log` instead of running.
 

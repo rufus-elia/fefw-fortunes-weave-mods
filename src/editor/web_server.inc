@@ -6,6 +6,8 @@
  *   GET  /api/items  the item table (names, kinds, categories), once a save is loaded
  *   GET  /api/skills the skill table (names, kinds: 1 ability, 2 combat art), once a save is loaded (2.1)
  *   POST /api/cmd    {"op": "...", "unit": "hex", "kind": n, "amount": n, "extra": "hex"}: queues one command, as a panel button does
+ *   GET  /art/<f|i|j|s|y>/<n>.png  a face / item / class / skill icon from the game's own files (2.6, art.inc); the JSON gives the
+ *                    numbers (-1: none), "art" the run's number for the URLs, the mount and weapon track icons
  * The thread never calls the game: like the panel it reads the snapshot under g_lock and queues commands, which on_frame runs on
  * the main thread. While the page polls, on_frame keeps the snapshot fresh even with the F8 window closed.
  *
@@ -89,7 +91,15 @@ static void bstr(Buf* b, const char* s) {
 }
 static void bdate(Buf* b, GDate t) { bput(b, "[%d,%d,%d,%d,%d,%d]", t.y, t.mo, t.d, t.h, t.mi, t.s); }
 
+#include "art.inc"
+
 static Snapshot g_web;               /* web thread only */
+
+/* the gender of the unit a class list is for (its class icons are that gender's) */
+static int cl_gender(const Snapshot* s, uint64_t unit) {
+    for (int i = 0; i < s->n; i++) if (s->u[i].unit == unit) return s->u[i].gender ? s->u[i].gender : 1;
+    return 1;
+}
 
 static void json_state(Buf* b) {
     char st[sizeof g_status];
@@ -98,6 +108,7 @@ static void json_state(Buf* b) {
     memcpy(st, g_status, sizeof st);
     unsigned seq = g_status_seq;
     int nitems = g_nitems, nskills = g_nskills, nrides = g_nrides;
+    unsigned icons_seq = g_icons_seq;
     static ClassList cl;
     memcpy(&cl, &g_cls, sizeof cl);
     ReleaseSRWLockShared(&g_lock);
@@ -115,6 +126,16 @@ static void json_state(Buf* b) {
     for (int k = 0; s->sup_ok && k < s->sup_nth; k++) bput(b, "%s%u", k ? "," : "", s->sup_th[k]);
     bput(b, "]");
     bput(b, ",\"gold_ok\":%s,\"gold\":%d,\"gold_max\":%d", s->gold_ok ? "true" : "false", s->gold, GOLD_MAX);
+    art_ensure();
+    bput(b, ",\"art\":{\"v\":%u,\"faces\":%d,\"icons_seq\":%u,\"ride\":[-1", g_art_ver, g_art[ART_FACE].n, icons_seq);
+    for (int k = 1; k < 6; k++) bput(b, ",%d", art_find(ART_ITEM, kRideIcon[k]));
+    bput(b, "],\"track\":[");
+    for (int k = 0; k < 8; k++) bput(b, "%s%d", k ? "," : "", art_find(ART_ITEM, kTrackIcon[k]));
+    bput(b, "],\"mastery\":[");             /* the rank icons (Icon_System, "y"), by track */
+    for (int k = 0; k < N_TRACKS; k++) bput(b, "%s%d", k ? "," : "", art_find(ART_SYS, kMasteryIcon[k]));
+    bput(b, "],\"mlv\":[");                 /* the rank letters by rank value 0..12 */
+    for (int r = 0; r <= 12; r++) bput(b, "%s%d", r ? "," : "", art_rank(r));
+    bput(b, "]}");
     bput(b, ",\"loaded\":%s,\"track_max\":%u,\"tracks\":[", s->loaded ? "true" : "false", s->track_max);
     for (int k = 0; k < N_TRACKS; k++) { if (k) bmem(b, ",", 1); bstr(b, kTrackNames[k]); }
     bput(b, "],\"units\":[");
@@ -124,6 +145,7 @@ static void json_state(Buf* b) {
         bstr(b, v->name);
         bput(b, ",\"job\":");
         bstr(b, v->job);
+        bput(b, ",\"face\":%d,\"jicon\":%d", art_face(v->face), art_job(v->jid, v->gender));
         bput(b, ",\"cjob\":");
         bstr(b, v->cjob);
         bput(b, ",\"level\":%d,\"max_level\":%d,\"exp\":%u,\"exp_next\":%u,\"cexp_state\":%d,\"cexp\":%d,\"cexp_max\":%d,\"ranks\":[",
@@ -175,7 +197,7 @@ static void json_state(Buf* b) {
     for (int i = 0; i < cl.n; i++) {
         bput(b, "%s[\"%llx\",", i ? "," : "", (unsigned long long)cl.o[i].job);
         bstr(b, cl.o[i].name);
-        bput(b, ",%u]", cl.o[i].tier);
+        bput(b, ",%u,%d]", cl.o[i].tier, art_job(cl.o[i].jid, cl_gender(s, cl.unit)));
     }
     bput(b, "],\"qual_ok\":%s,\"tier_cap\":%d,\"guest\":%s,\"qual\":[", g_qual_ok ? "true" : "false", cl.tier_cap, cl.guest ? "true" : "false");
     for (int i = 0; i < cl.nq; i++) {          /* [class, name, tier, item index (0: none taken), item name, have, holder, locked] */
@@ -186,7 +208,7 @@ static void json_state(Buf* b) {
         bstr(b, q->item_name);
         bput(b, ",%d,", q->have);
         bstr(b, q->holder);
-        bput(b, ",%s]", q->locked ? "true" : "false");
+        bput(b, ",%s,%d]", q->locked ? "true" : "false", art_job(q->jid, cl_gender(s, cl.unit)));
     }
     bput(b, "]}");
     /* 2.3: [RideData index, name, kind, can be made new] and the pool's used records [record, RideData index, owner id] */
@@ -211,33 +233,38 @@ static void json_skills(Buf* b) {
     AcquireSRWLockShared(&g_lock);
     int n = g_nskills;
     ReleaseSRWLockShared(&g_lock);
+    art_ensure();
     bput(b, "{\"n\":%d,\"skills\":[", n);
     int first = 1;
     for (int i = 1; i < n; i++) {            /* [index, name, kind] */
         if (!g_skills[i].name[0]) continue;
         bput(b, "%s[%d,", first ? "" : ",", i);
         bstr(b, g_skills[i].name);
-        bput(b, ",%u]", g_skills[i].kind);
+        bput(b, ",%u,%d]", g_skills[i].kind, art_skill(g_skills[i].sid));
         first = 0;
     }
     bput(b, "]}");
 }
 
 static void json_items(Buf* b) {
+    art_ensure();
+    static char icon[MAX_ITEMS][ART_NAME];
     AcquireSRWLockShared(&g_lock);
     int n = g_nitems;
+    unsigned icons_seq = g_icons_seq;
+    memcpy(icon, g_item_icon, sizeof icon[0] * (size_t)(n > 0 ? n : 0));
     ReleaseSRWLockShared(&g_lock);
     static int8_t cat_of[MAX_ITEMS];
     memset(cat_of, -1, sizeof cat_of);
     if (n) for (int c = 0; c < N_CATS; c++) for (int j = 0; j < g_ncat[c]; j++) cat_of[g_cat[c][j]] = (int8_t)c;
-    bput(b, "{\"n\":%d,\"cats\":[", n);
+    bput(b, "{\"n\":%d,\"icons_seq\":%u,\"cats\":[", n, icons_seq);
     for (int c = 0; c < N_CATS; c++) { if (c) bmem(b, ",", 1); bstr(b, kCatNames[c]); }
     bput(b, "],\"items\":[");
-    for (int i = 1; i < n; i++) {           /* [index, name, kind, use, uses, stacks, category or -1 (not offered)] */
+    for (int i = 1; i < n; i++) {           /* [index, name, kind, use, uses, stacks, category or -1 (not offered), icon or -1] */
         const ItemInfo* it = &g_items[i];
         bput(b, "%s[%d,", i > 1 ? "," : "", i);
         bstr(b, it->name);
-        bput(b, ",%u,%u,%u,%u,%d]", it->kind, it->use, it->dur, it->stack, cat_of[i]);
+        bput(b, ",%u,%u,%u,%u,%d,%d]", it->kind, it->use, it->dur, it->stack, cat_of[i], art_item(icon[i]));
     }
     bput(b, "]}");
 }
@@ -338,16 +365,17 @@ static void send_all(sock_t s, const char* p, size_t n) {
         n -= (size_t)k;
     }
 }
-static void respond(sock_t s, int code, const char* type, const char* body, size_t n) {
+static void respond_c(sock_t s, int code, const char* type, const char* body, size_t n, const char* cache) {
     char h[512];
     const char* why = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Error";
     int k = snprintf(h, sizeof h,
-                     "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
+                     "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: %s\r\n"
                      "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
-                     code, why, type, n);
+                     code, why, type, n, cache);
     send_all(s, h, (size_t)k);
     send_all(s, body, n);
 }
+static void respond(sock_t s, int code, const char* type, const char* body, size_t n) { respond_c(s, code, type, body, n, "no-store"); }
 
 static char* read_page(size_t* n) {
     char path[1200];
@@ -440,6 +468,17 @@ static void serve_one(sock_t c) {
         if (page) { respond(c, 200, "text/html; charset=utf-8", page, n); free(page); }
         else respond(c, 200, "text/html; charset=utf-8", kNoPage, sizeof kNoPage - 1);
         return;
+    }
+    {
+        char key = 0, tail[8] = {0};
+        int idx = -1;
+        if (!strcmp(method, "GET") && sscanf(path, "/art/%c/%d.%4s", &key, &idx, tail) == 3 && !strcmp(tail, "png")) {
+            /* the picture changes only with the game's files: the page asks with ?v=<this run>, so it may be kept */
+            if (art_png(key, idx, &b)) respond_c(c, 200, "image/png", b.p, b.n, "private, max-age=86400");
+            else respond(c, 404, "text/plain", "no such picture", 15);
+            free(b.p);
+            return;
+        }
     }
     if (!strcmp(method, "GET") && !strcmp(path, "/api/state")) json_state(&b);
     else if (!strcmp(method, "GET") && !strcmp(path, "/api/items")) json_items(&b);

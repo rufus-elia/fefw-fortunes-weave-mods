@@ -1,8 +1,20 @@
-FEFW Editor 2.5 - in-game editor for Fire Emblem: Fortune's Weave (update 131072) on Obelisk Chamber 0.3.1 or newer
+FEFW Editor 2.6.1 - in-game editor for Fire Emblem: Fortune's Weave (update 131072) on Obelisk Chamber 0.3.1 or newer
 ===========================================================================================================
 
 Open it in game: press F8 (the overlay's Mods window) or the menu's Mods tab, then unfold "FEFW Editor".
 No Set up / rebuild needed: it is a code mod DLL (exefs\fefw_editor.dll) with no hook sites.
+
+Pictures on the web page (new in 2.6)
+  The web page shows the game's own pictures: each unit's face (in the roster, the unit's header and the support list),
+  its class sprite in the army's blue, item icons (unit items, convoy, item search), ability and combat art icons, mount
+  icons, and the game's skill rank icons and rank letters (E, E+ ... S+) for all 13 ranks (2.6.1).
+  - They come from your own game's files, read from memory as the game loads them (with any texture mod you have
+    installed). Nothing is copied into this folder or saved anywhere, and the pictures are never in the mod's download.
+  - Faces are the ones the game itself would show right now, story variants included (its own face lookup is asked).
+    A few characters' portraits are drawn a different way in the game (the main character's, for one); they keep the
+    letter avatar.
+  - Needs a game restart after installing 2.6 (the editor has to be loaded when the game starts reading its files).
+    If the game's code differs, each kind of picture turns itself off (a line in the log) and the page shows the letters.
 
 Supports (new in 2.5)
   Units > (unit) > Supports, and "Supports" on the web page under the unit: the unit's supports with the other listed units,
@@ -64,16 +76,20 @@ Abilities and class (new in 2.1)
   the game's own class change (the same as at the temple). Not possible in a temporary class.
   During a battle (enemies loaded) abilities and classes cannot be changed: do it at base or on the world map.
 
-Web editor (new in 2.0)
+Web editor (new in 2.0, page redesigned in 2.5)
   While the game runs, the same editor is a page in your browser: http://127.0.0.1:8787 (F8 > FEFW Editor shows the
   address and has an "Open in browser" button). It works with the F8 window closed, so you can keep it on a second
   monitor or alt-tab to it. Only this PC can open it (it listens on 127.0.0.1, not on your network).
-  - Units: pick a unit on the left; levels, EXP, class EXP, skill ranks, abilities, class, items, and "Give an item"
-    with a real search box.
-    "Everyone" buttons ask first.
-  - Inventory: search and category, add to the convoy, give to any unit, add a whole category (asks first), and the
-    convoy with the same items grouped (Take out 1 / Take out all, which asks first).
-  - Free time and Gold: as in the F8 window.
+  - Units: the roster on the left (search, Army / Others / All, sort by game order, name, level or class); the unit on
+    the right with its level and EXP, and tabs: Level (levels, EXP, class EXP, skill ranks), Stats, Items (and giving
+    an item), Abilities, Class (change, Qualify), Mount, Supports. "Army actions" under the roster holds the
+    everyone-at-once buttons; each asks first.
+  - Inventory: search and category chips, add to the convoy, give to any unit, add a whole category (asks first), and
+    the convoy with the same items grouped (Take out 1 / All, which asks first).
+  - Free time and Gold: as in the F8 window, with a timeline of how far the clock can go back.
+  - Every result shows as a message in the corner; a button shows a spinner until the game has answered.
+  - Keys: 1-4 switch sections, / jumps to the search box, Up / Down move through the roster, Esc closes a question.
+  - Dark, light or Auto (follows Windows): the button at the bottom left.
   The page is the file web\index.html in this folder, read again on each load: a new page only needs a browser refresh.
   If port 8787 is taken, the editor uses the next free one up to 8796 (the F8 window shows which).
 

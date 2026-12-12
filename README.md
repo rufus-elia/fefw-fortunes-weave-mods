@@ -38,6 +38,7 @@ pool and support functions), so the game's own limits apply. Nothing is written 
 - **Supports:** add support points between your units, up to the next level or the top level (Lv 5).
 - **Free time:** turn the clock back (1 hour, one time of day, 1 day).
 - **Gold:** 0 to 9,999,999.
+- **Pictures (web page):** each unit's face (the one the game itself shows, story variants included), class sprites, item, ability and mount icons, skill rank icons and rank letters — read from *your* copy of the game while it runs. None of the game's pictures are in this download, and the editor never saves them anywhere.
 
 Abilities, classes, stats, mounts and supports can't be changed during a battle (between battles they can).
 
@@ -58,11 +59,11 @@ Abilities, classes, stats, mounts and supports can't be changed during a battle 
 ## Notes
 - Don't combine these patches with other mods that change the same gains (EXP, class EXP, rank EXP, renown, supports): each README names the ones it clashes with.
 - The editor's buttons are not multiplied by the EXP or support patches: they add what they say.
-- The web editor only listens on your own PC (`127.0.0.1`) and needs the game running.
+- The web editor only listens on your own PC (`127.0.0.1`) and needs the game running. After installing a new editor version, restart the game (the pictures need the editor loaded from the start).
 - With stats over 99 (Stat Cap or the editor), turning Stat Cap off holds them at the normal cap again until it is back on.
 
 ## Source
 `src/` has the source of the three code mods; `src/BUILD.md` says how to build them. The patches are the `.pchtxt` files themselves.
 
 ## License
-MIT — see [LICENSE](LICENSE). Fire Emblem is a trademark of Nintendo / Intelligent Systems; this project is not affiliated with them, nor with Obelisk Chamber.
+MIT — see [LICENSE](LICENSE). `src/editor/third_party/bcdec.h` is [bcdec](https://github.com/iOrange/bcdec) by Sergii Kudlai (MIT or Unlicense, see the end of that file). Fire Emblem is a trademark of Nintendo / Intelligent Systems; this project is not affiliated with them, nor with Obelisk Chamber.

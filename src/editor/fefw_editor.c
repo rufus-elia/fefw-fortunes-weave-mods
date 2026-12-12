@@ -23,6 +23,9 @@
  *     Divine classes and Dancer use up their one unique item as the trial does, which keeps the game's one-unit-per-class rule.
  *   - Supports (2.5): a unit's support partners among the listed units, with their support level and points; add points through
  *     the game's own function every support gain uses (0x8ec500, GameReliance::Impl::Data), so its limits apply (see emu_support.py).
+ *   - Pictures (2.6): the web page shows the game's own faces and item, class, skill and mount icons, read from the game's files
+ *     as it loads them and never written anywhere (art.inc). Faces come from the game's own face lookup (0x7ee520), so story
+ *     variants match; item icons follow the game's item icon function (0x6f2ab0, checked in emu_art.py).
  *
  * Every change goes through the game's own function for applying battle EXP (0x8cd5a0), which clamps each value, works out the new
  * level and ranks, and leaves class EXP alone while the unit is in a temporary class, exactly as after a battle. Nothing is
@@ -42,7 +45,7 @@
 #include "nxrt/mod_api.h"
 #include "names.h"
 
-#define VERSION "2.5"
+#define VERSION "2.6.1"
 
 /* ---- game addresses (main-relative, update 131072, build DB93B012...) ------------------------------------------------------- */
 #define OFF_GAME      0x220ab10u   /* -> game state; +0x48 gold (s32, 0..9,999,999) */
@@ -143,6 +146,22 @@
 #define FN_SUP_CHAR   0x8d0000u    /* (record): the character the check reads */
 #define FN_SUP_CHECK  0x1234e30u   /* (&character): may their supports rise past the current level */
 #define OFF_SUP_VT    0x1fe86d8u   /* the pair's vtable slot +0x10 (0x8ec500) */
+/* 2.6: pictures */
+#define FN_FACE_FULL  0x7ee8e0u    /* (lookup, unit, key): the face lookup a unit menu runs first (the unit's own conditions) */
+#define FN_FACE       0x7ee520u    /* (unit): its fallback, by gender only (a generic face); both give a face record, +8 = "FID_..." */
+#define FN_FACE_HIDE  0x1959720u   /* (lookup): the face is hidden ("フェイス非表示") */
+#define FN_LOOKUP_DTOR 0x7d56c0u   /* (lookup): frees what the lookup made */
+#define OFF_FACE_KEY  0x216af80u   /* the key a unit menu's face lookup passes */
+#define FN_REMAINS    FN_HAS_SKILL /* 0x8534f0 (&[item+0x18]+8, &key): the item's skill set holds the key skill: "remains" ("_遺骸") icons */
+#define OFF_ICON_KEY  0x216b370u   /* -> an object whose +0x1c0 (low 12 bits) is the key that mark is read with */
+#define D_ID          0x08         /* PersonData / JobData / SkillData: the "PID_" / "JID_" / "SID_" string */
+#define P_GENDER      0x1b9        /* PersonData: 1 male, 2 female, 3 the avatar (then unit +0x858) */
+#define U_SEX         0x858
+#define I_ICON        0x1c0        /* ItemData: its own icon name (else one from kind / use) */
+#define I_MARKS       0x18
+#define I_FOOD        0x5e
+#define I_RARITY      0x60
+#define ART_NAME      64
 #define SUP_PAIR      0x38
 #define SUP_PAIRS_MAX 200000
 #define MAX_SUP       64           /* partners shown per unit */
@@ -182,6 +201,8 @@ static const uint8_t kFoes[] = {1, 2};              /* the enemy lists: units th
 
 static const NxModApi* g_api;
 static uint64_t g_base;
+static volatile uint64_t g_web_seen; /* when the web page last asked for the state (now_ms) */
+static uint64_t now_ms(void);
 
 /* ---- guest memory ---------------------------------------------------------------------------------------------------------- */
 static int mapped(uint64_t a, uint64_t n) { return a && g_api->is_mapped(a, n); }
@@ -235,6 +256,16 @@ static void data_name(uint64_t data, int person, char* out, size_t n) {
     snprintf(out, n, "%s", ascii ? p : "?");
 }
 
+/* a guest C string, cut to n - 1 bytes (empty when the pointer is 0 or not mapped) */
+static void cstr(uint64_t s, char* out, size_t n) {
+    size_t i = 0;
+    for (; s && i + 1 < n && mapped(s + i, 1); i++) {
+        out[i] = *(volatile char*)(s + i);
+        if (!out[i]) break;
+    }
+    out[i < n ? i : n - 1] = 0;
+}
+
 /* ---- the snapshot the panel draws (built on the main thread) --------------------------------------------------------------- */
 /* 2.5: one support of a unit with another listed unit */
 typedef struct { uint32_t pair; uint16_t points; uint8_t partner, level, held; } SupView;
@@ -260,6 +291,8 @@ typedef struct {
     uint8_t nsup, sup_more;          /* 2.5: its supports with listed units (partner = index in the snapshot), how many did not fit */
     uint64_t sup_rec;                /* its reliance record (0: none) */
     SupView sup[MAX_SUP];
+    char face[ART_NAME], jid[ART_NAME];   /* 2.6: the face the game shows ("FID_..."), the class ID ("JID_...") */
+    uint8_t gender;                  /* 2.6: as the class icon code reads it: 1 male, 2 female, 0 (temporary class) none */
 } UnitView;
 
 typedef struct { int entry; uint16_t count; uint64_t item; } ConvoyView;
@@ -377,6 +410,8 @@ static int walk_units(uint64_t* out, uint8_t* force, int cap) {
 
 /* ---- inventory: the item table (built once on the main thread, read-only afterwards) ------------------------------------------ */
 typedef struct { char name[44]; uint8_t kind, use, dur, stack, named; } ItemInfo;
+static char g_item_icon[MAX_ITEMS][ART_NAME];   /* 2.6: the item's icon name (under g_lock) */
+static unsigned g_icons_seq;        /* 2.6: changes when the icon names were worked out again */
 static ItemInfo g_items[MAX_ITEMS];
 static int g_nitems;                 /* 0 until built; set under g_lock */
 static int g_inv_ok;                 /* the inventory functions matched this build (nxmod_init) */
@@ -462,7 +497,7 @@ static int convoy_count(uint32_t idx) {
 }
 
 /* ---- abilities and classes (2.1): the skill table (built once on the main thread, read-only afterwards) ------------------------ */
-typedef struct { char name[40]; uint8_t kind; } SkillInfo;
+typedef struct { char name[40]; uint8_t kind; char sid[ART_NAME]; } SkillInfo;
 static SkillInfo g_skills[MAX_SKILLS];
 static int g_nskills;                /* 0 until built; set under g_lock */
 static int g_skill_ok;               /* the skill and class code matched this build (nxmod_init) */
@@ -487,6 +522,7 @@ static void build_skills(void) {
         if (!d || !mapped(d, 0x100)) continue;
         data_name(d, 3, g_skills[i].name, sizeof g_skills[i].name);
         g_skills[i].kind = grd8(d + 0x68);
+        cstr(grd64(d + D_ID), g_skills[i].sid, sizeof g_skills[i].sid);
         n = (int)i + 1;
     }
     if (n < 2) return;
@@ -722,16 +758,148 @@ static void build_supports(Ctx* c, Snapshot* s) {
 }
 
 /* the classes the game's class change menu would let a unit choose (filled by C_CLASS_LIST on the main thread, under g_lock) */
-typedef struct { uint64_t job; char name[40]; uint8_t tier; } ClassOpt;
+typedef struct { uint64_t job; char name[40], jid[ART_NAME]; uint8_t tier; } ClassOpt;
 /* 2.2: a class the unit could qualify for (what passing its trial gives). item = the trial item's index when the class keeps its
  * item (Divine classes, Dancer: one item each, so one holder), 0 when no item is taken; have = how many the unit and convoy hold;
  * holder = who already holds the class (and so its item); locked = its tier is above what the trial menu allows yet */
-typedef struct { uint64_t job; char name[40], item_name[40], holder[40]; uint16_t item; int16_t have; uint8_t tier, locked; } QualOpt;
+typedef struct { uint64_t job; char name[40], item_name[40], holder[40], jid[ART_NAME]; uint16_t item; int16_t have; uint8_t tier, locked; } QualOpt;
 typedef struct { uint64_t unit; int ready, n, others, nq, tier_cap, guest; ClassOpt o[MAX_CLASSES]; QualOpt q[MAX_CLASSES]; } ClassList;
 static ClassList g_cls;              /* under g_lock */
 static ClassList g_cls_draw;         /* panel thread only */
 static ClassList g_cls_build;        /* main thread only */
 static struct { uint8_t pad[0x58]; uint64_t unit, job; uint8_t tail[0x20]; } g_fake_item;   /* the menu item 0x16e7e40 reads */
+
+/* ---- 2.6: the names of the pictures (main thread; the web thread turns them into the game's textures, art.inc) ------------------- */
+static int g_face_ok;                /* the face lookup matched this build */
+static int g_icon_ok;                /* the item icon function matched (its fields and the remains mark) */
+static int g_jicon_ok;               /* the class icon code reads the class ID and gender as below */
+
+/* the unit's gender as the game's class icon code reads it (0x19dfe40): none in a temporary class; the avatar's (3) is unit +0x858 */
+static uint8_t unit_gender(uint64_t u) {
+    if (grd64(u + U_TEMPJOB)) return 0;
+    uint64_t p = grd64(u + U_PERSON);
+    uint8_t g = p ? grd8(p + P_GENDER) : 0;
+    if (g == 3) { g = grd8(u + U_SEX); if (g <= 1) g = 1; }
+    return g <= 2 ? g : 0;
+}
+
+/* faces: as a unit menu's face does (0x1875020): the full lookup 0x7ee8e0 with the unit's own conditions (character, class, story),
+ * so the face follows the story (part 3, disguises...); a face it hides is none; when it finds no face, the fallback 0x7ee520. It runs
+ * the asset table's conditions, so it is asked a few units per frame and remembered for 10 s (or until person / class change). */
+static uint8_t g_face_lookup[0x200] __attribute__((aligned(16)));   /* the lookup object (0x1d0 bytes), in memory the game can use */
+static uint64_t face_record(Ctx* c, uint64_t u) {
+    memset(g_face_lookup, 0, sizeof g_face_lookup);
+    float one = 1.0f;
+    memcpy(g_face_lookup + 0x180, &one, 4);          /* as the game sets it up (its hash map's load factor) */
+    uint64_t lk = (uint64_t)(uintptr_t)g_face_lookup, rec = 0;
+    uint64_t a3[3] = {lk, u, grd64(g_base + OFF_FACE_KEY)};
+    int ok = (int)(g_api->call_guest(c, g_base + FN_FACE_FULL, a3, 3) & 1);
+    uint64_t name;
+    memcpy(&name, g_face_lookup + 0x148, 8);
+    uint64_t a1[1] = {lk};
+    if (ok && name && mapped(name, 1) && *(volatile char*)name) {
+        if (!(g_api->call_guest(c, g_base + FN_FACE_HIDE, a1, 1) & 1)) memcpy(&rec, g_face_lookup + 0x150, 8);
+    } else {
+        uint64_t au[1] = {u};
+        rec = g_api->call_guest(c, g_base + FN_FACE, au, 1);
+    }
+    g_api->call_guest(c, g_base + FN_LOOKUP_DTOR, a1, 1);
+    return rec;
+}
+#define FACE_MEMO 64
+typedef struct { uint64_t unit, person, job, at; char fid[ART_NAME]; } FaceMemo;
+static FaceMemo g_face_memo[FACE_MEMO];
+static void unit_face(Ctx* c, uint64_t u, char* out, int* budget) {
+    out[0] = 0;
+    uint64_t person = grd64(u + U_PERSON), job = grd64(u + U_TEMPJOB) ? grd64(u + U_TEMPJOB) : grd64(u + U_JOB), t = now_ms();
+    FaceMemo* m = NULL, *old = &g_face_memo[0];
+    for (int i = 0; i < FACE_MEMO; i++) {
+        if (g_face_memo[i].unit == u) { m = &g_face_memo[i]; break; }
+        if (g_face_memo[i].at < old->at) old = &g_face_memo[i];
+    }
+    int fresh = m && m->person == person && m->job == job && t - m->at < 10000;
+    if (!fresh && g_face_ok && c && person && *budget > 0) {
+        (*budget)--;
+        if (!m) { m = old; memset(m, 0, sizeof *m); m->unit = u; }
+        uint64_t rec = face_record(c, u);
+        m->fid[0] = 0;
+        if (rec && mapped(rec + 8, 8)) cstr(grd64(rec + 8), m->fid, sizeof m->fid);
+        m->person = person;
+        m->job = job;
+        m->at = t;
+    }
+    if (m) snprintf(out, ART_NAME, "%s", m->fid);
+}
+
+/* an item's icon name, as the game's own function makes it (0x6f2ab0; every case checked against it in emu_art.py) */
+static uint32_t g_icon_key_val;      /* the key, in memory the game's mark lookup can read */
+static void item_icon(Ctx* c, uint64_t d, char* out, size_t n) {
+    out[0] = 0;
+    uint64_t own = grd64(d + I_ICON);
+    if (own) { cstr(own, out, n); return; }
+    uint64_t marks = grd64(d + I_MARKS);
+    int remains = 0;
+    if (c && marks && mapped(marks + 8, 16)) {
+        uint64_t a[2] = {marks + 8, (uint64_t)(uintptr_t)&g_icon_key_val};
+        remains = (int)(g_api->call_guest(c, g_base + FN_REMAINS, a, 2) & 1);
+    }
+    static const char* const kKind[8][2] = {   /* kind 0..7: the plain icon, the "remains" one */
+        {"\xe5\x89\xa3", "\xe5\x89\xa3_\xe9\x81\xba\xe9\xaa\xb8"}, {"\xe6\xa7\x8d", "\xe6\xa7\x8d_\xe9\x81\xba\xe9\xaa\xb8"},
+        {"\xe6\x96\xa7", "\xe6\x96\xa7_\xe9\x81\xba\xe9\xaa\xb8"}, {"\xe5\xbc\x93", "\xe5\xbc\x93_\xe9\x81\xba\xe9\xaa\xb8"},
+        {"\xe6\xa0\xbc\xe9\x97\x98", "\xe6\xa0\xbc\xe9\x97\x98_\xe9\x81\xba\xe9\xaa\xb8"}, {"\xe9\xbb\x92\xe9\xad\x94", "\xe9\xbb\x92\xe9\xad\x94_\xe9\x81\xba\xe9\xaa\xb8"},
+        {"\xe7\x99\xbd\xe9\xad\x94", "\xe7\x99\xbd\xe9\xad\x94_\xe9\x81\xba\xe9\xaa\xb8"}, {"\xe7\x89\xb9\xe6\xae\x8a", "\xe7\x89\xb9\xe6\xae\x8a_\xe9\x81\xba\xe9\xaa\xb8"}};
+        /* 剣 槍 斧 弓 格闘 黒魔 白魔 特殊 */
+    static const char* const kEquip[6] = {"\xe7\x9b\xbe", "\xe6\x9d\x96", "\xe4\xbb\xae\xe9\x9d\xa2", "\xe8\xa3\x85\xe9\xa3\xbe", "\xe8\xa1\xa3\xe8\xa3\x85", "\xe8\xa2\xab\xe7\x89\xa9"};
+        /* use 0x1a..0x1f: 盾 杖 仮面 装飾 衣装 被物 */
+    static const char* const kUse[23] = {NULL, "\xe6\x94\xbb\xe6\x92\x83", "\xe5\x9b\x9e\xe5\xbe\xa9", "\xe9\x81\x93\xe5\x85\xb7",
+        "\xe7\x95\xb0\xe5\x9b\x9e", "\xe9\x81\x93\xe5\x85\xb7", "\xe8\xa3\x9c\xe5\x8a\xa9", "\xe5\xa6\xa8\xe5\xae\xb3", "\xe8\xbb\xa2\xe9\x80\x81",
+        "\xe6\x95\x91\xe5\x8a\xa9", "\xe5\x8f\xac\xe5\x96\x9a", "\xe6\x89\x89\xe9\x8d\xb5", "\xe5\xae\x9d\xe9\x8d\xb5", "\xe9\x89\xb1\xe7\x9f\xb3",
+        "\xe8\xbb\xa2\xe8\x81\xb7", "\xe6\x88\x90\xe9\x95\xb7", "\xe7\xbf\x92\xe5\xbe\x97", "\xe4\xb9\xb1\xe7\xae\xb1", "\xe6\x8f\x9b\xe9\x87\x91",
+        "\xe8\xb4\x88\xe7\xad\x94", NULL, "\xe9\x81\x93\xe5\x85\xb7", "\xe5\x9c\xa8\xe5\xba\xab"};
+        /* use 1..22: 攻撃 回復 道具 異回 道具 補助 妨害 転送 救助 召喚 扉鍵 宝鍵 鉱石 転職 成長 習得 乱箱 換金 贈答 (food) 道具 在庫 */
+    static const char* const kFood[4] = {"\xe8\x82\x89", "\xe9\xad\x9a", "\xe9\x87\x8e\xe8\x8f\x9c", "\xe9\xa3\x9f\xe6\x9d\x90"};   /* 肉 魚 野菜 食材 */
+    uint8_t kind = grd8(d + 0x48), use = grd8(d + 0x49), food = grd8(d + I_FOOD), rar = grd8(d + I_RARITY);
+    const char* name = NULL;
+    if (kind <= 7) name = kKind[kind][remains];
+    else if (kind == 13) {
+        if (use >= 0x1a && use <= 0x1f) {
+            static char tmp[48];
+            snprintf(tmp, sizeof tmp, "%s%s", kEquip[use - 0x1a], remains ? "_\xe9\x81\xba\xe9\xaa\xb8" : "");
+            name = tmp;
+        }
+    } else if (kind == 14) {
+        if (use == 20) name = kFood[food < 3 ? food : 3];
+        else name = use >= 1 && use <= 22 ? kUse[use] : "\xe9\x81\x93\xe5\x85\xb7";
+    }
+    snprintf(out, n, "%s%s%s", name ? "IconItem_" : "", name ? name : "",
+             rar == 2 ? "_\xe3\x83\xac\xe3\x82\xa2" "1" : rar == 3 ? "_\xe3\x83\xac\xe3\x82\xa2" "2" : "");
+}
+
+/* every item's icon name, again whenever the key of the remains mark changes */
+static void item_icons(Ctx* c) {
+    static uint32_t done_key = 0xffffffffu;
+    static int done_n = 0;
+    if (!g_icon_ok || !c) return;
+    int n = g_nitems;
+    uint64_t ko = grd64(g_base + OFF_ICON_KEY);
+    uint32_t key = ko && mapped(ko + 0x1c0, 4) ? grd32(ko + 0x1c0) : 0;
+    if (n < 2 || (key == done_key && n == done_n)) return;
+    g_icon_key_val = key;
+    uint64_t f = grd64(g_base + OFF_ITEMFILE), b = f ? grd64(f + 0x40) : 0;
+    if (!b) return;
+    static char tmp[MAX_ITEMS][ART_NAME];
+    for (int i = 0; i < n; i++) {
+        uint64_t d = grd64(b + 8ull * (uint64_t)i);
+        tmp[i][0] = 0;
+        if (d && mapped(d, I_ICON + 8)) item_icon(c, d, tmp[i], ART_NAME);
+    }
+    AcquireSRWLockExclusive(&g_lock);
+    memcpy(g_item_icon, tmp, sizeof(tmp[0]) * (size_t)n);
+    g_icons_seq++;
+    ReleaseSRWLockExclusive(&g_lock);
+    done_key = key;
+    done_n = n;
+}
 
 static void build_snapshot(Ctx* c) {
     Snapshot* s = &g_build;
@@ -743,6 +911,8 @@ static void build_snapshot(Ctx* c) {
     s->gold = s->gold_ok ? (int32_t)grd32(game + 0x48) : 0;
     int n = walk_units(units, forces, MAX_UNITS);
     s->loaded = n >= 0;
+    uint64_t seen = g_web_seen;
+    int web = seen && now_ms() - seen < 3000, face_budget = 4;   /* faces only for the web page, a few lookups per frame */
     U32Vec lv = vec32(g_base + OFF_LVTAB), rk = vec32(g_base + OFF_RKTAB);
     uint32_t rk_n = rk.n < 12 ? rk.n : 12;
     s->track_max = rk_n ? vat(rk, rk_n - 1) : 0;
@@ -756,6 +926,8 @@ static void build_snapshot(Ctx* c) {
         data_name(grd64(u + U_PERSON), 1, v->name, sizeof v->name);
         uint64_t job = grd64(u + U_TEMPJOB) ? grd64(u + U_TEMPJOB) : grd64(u + U_JOB);
         if (job) data_name(job, 0, v->job, sizeof v->job);
+        if (g_jicon_ok && job) { cstr(grd64(job + D_ID), v->jid, sizeof v->jid); v->gender = unit_gender(u); }
+        if (web) unit_face(c, u, v->face, &face_budget);
         v->level = grd8(u + U_LEVEL);
         v->max_level = max_level;
         v->exp = grd32(u + U_EXP);
@@ -865,8 +1037,6 @@ static Cmd g_q[QN];
 static int g_qn;                     /* under g_lock */
 static char g_status[256];           /* under g_lock: the last result, shown in the panel */
 static unsigned g_status_seq;        /* under g_lock: counts the results (the web page shows each new one) */
-static volatile uint64_t g_web_seen; /* when the web page last asked for the state (now_ms) */
-static uint64_t now_ms(void);
 static volatile int g_web_port;      /* the web editor's port, 0 when it is off (web_server.inc) */
 static void web_open_browser(void);
 
@@ -1303,6 +1473,7 @@ static void class_list(Ctx* c, uint64_t u) {
                 ClassOpt* o = &l->o[l->n++];
                 o->job = j;
                 data_name(j, 0, o->name, sizeof o->name);
+                cstr(grd64(j + D_ID), o->jid, sizeof o->jid);
                 o->tier = grd8(j + J_TIER);
                 continue;
             }
@@ -1310,6 +1481,7 @@ static void class_list(Ctx* c, uint64_t u) {
             QualOpt* q = &l->q[l->nq++];
             q->job = j;
             data_name(j, 0, q->name, sizeof q->name);
+            cstr(grd64(j + D_ID), q->jid, sizeof q->jid);
             q->tier = grd8(j + J_TIER);
             q->locked = q->tier > l->tier_cap;
             if (keeps_item(j)) {
@@ -1792,6 +1964,7 @@ static void on_frame(Ctx* c, void* user) {
         static int tries = 0;
         if ((tries++ & 63) == 0) build_skills();
     }
+    if (web && g_nitems) item_icons(c);
     if (visible || web || n || !warm) { build_snapshot(c); warm = 1; }
 }
 
@@ -2691,6 +2864,53 @@ static const Sig kSupSigs[] = {
     {0x1234e48, {0xf9408909, 0xb40004c9, 0xd0007eb4, 0xf9458a89}}, /* the check reads the character's story variables */
 };
 static const uint32_t kSupFns[] = {FN_SUP_ADD, FN_SUP_CHAR, FN_SUP_CHECK};
+/* 2.6: pictures */
+static const Sig kFaceSigs[] = {
+    {0x7ee634, {0xf940c668, 0xb4000128, 0x3946e500, 0x340000e0}},  /* face: person +0x188, its gender +0x1b9 */
+    {0x7ee644, {0x71000c1f, 0x54000081, 0x39616268, 0x7100051f}},  /* ... gender 3: unit +0x858 */
+    {0x7ee688, {0x910003e0, 0x97fff9ed, 0xf940abf3, 0x910003e0}},  /* ... the face record (lookup +0x150) */
+    {0x18751e4, {0xf9400417, 0xaa0003f6, 0xaa1703e0, 0x94073378}}, /* the face record +8 is the FID (a menu's face) */
+    {0x7ee978, {0x97fff6ba, 0xf9400260, 0xf90007e0, 0x97fef75f}},  /* full lookup: the unit's conditions (0x7ec460), then the key */
+    {0x7ec480, {0xf940c428, 0xaa0103f3, 0xb4002008, 0xaa0003f4}},  /* ... from person +0x188 */
+    {0x187517c, {0xf947c042, 0x97bde5d8, 0x360002a0, 0xf940abe8}}, /* a menu's face: key [0x216af80], 0x7ee8e0(lookup, unit, key) */
+    {0x1875184, {0x360002a0, 0xf940abe8, 0xb4000268, 0x39400108}}, /* ... ok and a name at lookup +0x148 */
+    {0x1875198, {0x910023e0, 0x94039161, 0x370008e0, 0xf940aff6}}, /* ... hidden (0x1959720)? else the record at lookup +0x150 */
+    {0x18752c0, {0x910023e0, 0x97bd80ff, 0x120002a0, 0x910803ff}}, /* ... the lookup freed by 0x7d56c0 */
+};
+static const Sig kIconSigs[] = {
+    {0x8534f0, {0xb9400028, 0xa940300a, 0xd3452d09, 0xcb0a018c}},  /* remains: a bit of [item+0x18]+8 */
+    {0x6f2ac8, {0xf940e035, 0xaa0003f3, 0xb4000195, 0xaa1503e0}},  /* icon: the item's own name +0x1c0 first */
+    {0x6f2b00, {0xb000d3c9, 0xf9400c28, 0xaa0103f4, 0xd10013a1}},  /* ... the remains key [0x216b370]+0x1c0, */
+    {0x6f2b18, {0xb941c129, 0x12002d29, 0xb81fc3a9, 0x94058273}},  /* ... & 0xfff */
+    {0x6f2b28, {0x39412289, 0xaa1303e8, 0x7800151f, 0x7100393f}},  /* ... kind +0x48 (0..14) */
+    {0x6f2c54, {0x39418288, 0x71000d1f, 0x540000c0, 0x7100091f}},  /* ... rarity +0x60 */
+    {0x6f2c9c, {0x39412689, 0x51000529, 0x7100553f, 0x54001388}},  /* ... use +0x49 */
+    {0x6f2ecc, {0x39417a89, 0x7100093f, 0x54000420, 0x7100053f}},  /* ... food +0x5e */
+};
+/* the icon function's two jump tables (kind, use - 1): the names item_icon gives follow them */
+static const uint8_t kIconTables[37] = {0, 36, 26, 51, 56, 31, 41, 46, 64, 64, 64, 64, 64, 97, 82,
+                                        0, 75, 149, 95, 149, 90, 65, 80, 100, 105, 125, 120, 60, 85, 70, 55, 110, 115, 144, 130, 149, 50};
+static const Sig kJobIconSigs[] = {
+    {0x19df024, {0xf940043c, 0xb90017e5, 0xaa1c03e0, 0x94018be8}}, /* class icon: JobData +8 */
+    {0x19dfe78, {0xf940cc88, 0xb50001a8, 0xf940c488, 0xb4000188}}, /* ... gender: none in a temporary class, else person */
+    {0x19dfe88, {0x3946e508, 0x71000d1f, 0x54000121, 0x39616088}}, /* ... +0x1b9; 3: unit +0x858 */
+};
+static int sigs_ok(const Sig* t, size_t n, const char* what) {
+    for (size_t i = 0; i < n; i++) {
+        uint64_t a = g_base + t[i].off;
+        if (!mapped(a, 16) || memcmp((const void*)a, t[i].words, 16)) { logf_(1, "code at 0x%x differs: %s", t[i].off, what); return 0; }
+    }
+    return 1;
+}
+
+/* 2.6: as the DLL loads, before the game reads its files: keep copies of the texture archives the pictures come from (art.inc). The
+ * game is not in memory yet; only edit_file may be used here. Nothing is changed. */
+__declspec(dllexport) int nxmod_early(const NxModApi* api, const char* mod_dir) {
+    (void)mod_dir;
+    if (!api || api->version < 3 || api->size < offsetof(NxModApi, edit_file) + sizeof(void*) || !api->edit_file) return 0;
+    for (int f = 0; f < ART_N; f++) api->edit_file(kArtPath[f], art_keep, (void*)(intptr_t)f);
+    return 0;
+}
 static const uint32_t kRideFns[] = {FN_RIDE_NEW, FN_RIDE_SET, FN_RIDE_SYNC, FN_RIDE_EQUIP, FN_RIDE_OFF, FN_HAS_SKILL};
 static const uint32_t kInvFns[] = {FN_UNIT_ADD, FN_UNIT_PACK, FN_UNIT_GOT, FN_CONVOY_ADD, FN_CONVOY_DEL, FN_REFRESH1, FN_REFRESH2,
                                    FN_REFRESH3, FN_REFRESH4};
@@ -2784,6 +3004,15 @@ __declspec(dllexport) int nxmod_init(const NxModApi* api, const char* mod_dir) {
     for (size_t i = 0; g_sup_ok && i < sizeof kSupFns / sizeof *kSupFns; i++)
         if (!api->is_function(g_base + kSupFns[i])) { logf_(1, "0x%x is not callable: supports are off", kSupFns[i]); g_sup_ok = 0; }
     if (g_sup_ok && grd64(g_base + OFF_SUP_VT) != g_base + FN_SUP_ADD) { logf_(1, "the support pairs' add is not 0x8ec500: supports are off"); g_sup_ok = 0; }
+    g_face_ok = sigs_ok(kFaceSigs, sizeof kFaceSigs / sizeof *kFaceSigs, "faces are off");
+    if (g_face_ok && (!api->is_function(g_base + FN_FACE) || !api->is_function(g_base + FN_FACE_FULL) || !api->is_function(g_base + FN_FACE_HIDE)
+                      || !api->is_function(g_base + FN_LOOKUP_DTOR))) { logf_(1, "the face lookup is not callable: faces are off"); g_face_ok = 0; }
+    g_icon_ok = sigs_ok(kIconSigs, sizeof kIconSigs / sizeof *kIconSigs, "item icons are off");
+    if (g_icon_ok && (!mapped(g_base + 0x1b724fc, 37) || memcmp((const void*)(g_base + 0x1b724fc), kIconTables, 15)
+                      || memcmp((const void*)(g_base + 0x1b7250b), kIconTables + 15, 22))) { logf_(1, "the item icon tables differ: item icons are off"); g_icon_ok = 0; }
+    if (g_icon_ok && !api->is_function(g_base + FN_REMAINS)) { logf_(1, "0x8534f0 is not callable: item icons are off"); g_icon_ok = 0; }
+    g_jicon_ok = sigs_ok(kJobIconSigs, sizeof kJobIconSigs / sizeof *kJobIconSigs, "class icons are off");
+    g_art_ver = (uint32_t)(now_ms() & 0x7fffffff);
     api->on_frame(on_frame, NULL);
     api->add_panel("FEFW Editor", panel, NULL);
     web_start(mod_dir);
